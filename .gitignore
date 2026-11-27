@@ -14,3 +14,13 @@ __pycache__/
 venv/
 .env
 .claude/settings.local.json
+backups/
+# source documents copied into evidence folders (third-party PDFs)
+evidence/*/docs/
+# database and runtime state written by the running app (backed up under backups/, not versioned)
+data/research.db
+data/runs.jsonl
+data/status.json
+# generated evidence folders (screenshots, run dumps); scripts under evidence/ stay versioned
+evidence/2026-11-27c/
+evidence/2026-11-27d/

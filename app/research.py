@@ -28,7 +28,12 @@ METRIC_WORDS = [
     ("ebitda", r"ebitda|الارباح\s+قبل\s+الفوايد"),
 ]
 ESTIMATE = re.compile(r"expect|forecast|target|guidance|estimate|projected|analyst|plan(s|ned)?\s+to|aims?\s+to|budget|تتوقع|توقع|توقعات|تستهدف|مستهدف|خطه|تخطط|مرشح|محلل|تقديرات", re.I)
-COMPARE_WORD = re.compile(r"مقارنه|مقابل|compared\s+(with|to)|versus|vs\.?|from\s+EGP|a\s+year\s+(earlier|ago)|year-on-year\s+from")
+# where the prior-period amount starts: 'compared with', 'versus', 'up 95.9 per cent from US$111.3 million', 'from EGP 1.2bn'
+COMPARE_WORD = re.compile(r"مقارنه|مقابل|compared\s+(with|to)|versus|vs\.?|year-on-year\s+from|"
+                          r"\b(up|down|rose|fell|increased|decreased|grew|declined|higher|lower|rise|drop)\b[^.;]{0,40}?\bfrom\b|\bfrom\s+(us\$|\$|usd|egp|le|e£|aed|sar|dh)", re.I)
+# an amount whose nearest noun is one of these is not revenue / profit, whatever metric word appears earlier in the sentence
+NOT_RESULTS = re.compile(r"awards?|backlog|orders?|contracts?|loans?|facilit(y|ies)|financing|investments?|capex|dividends?|sukuk|bonds?|deal|acquisition|"
+                         r"valuation|market\s+cap|capital\s+increase|shares|project|تعاقدات|عقود|قرض|تمويل|استثمارات|توزيعات|صفقه|استحواذ|مشروع", re.I)
 
 
 def sources():
@@ -84,35 +89,51 @@ def _period(sentence, published):
     return label, f"{year}-{end_md}", m
 
 
+CUR_BEFORE = [("USD", r"US\$|USD|\$"), ("EGP", r"EGP|LE|E£|L\.E\.?"), ("AED", r"AED|Dh|Dhs"), ("SAR", r"SAR|SR"), ("EUR", r"EUR|€")]
+CUR_AFTER = [("USD", r"dollars?|USD|دولار"), ("EGP", r"EGP|LE|(?:Egyptian\s+)?pounds|جنيه"), ("AED", r"AED|dirhams?|درهم"), ("SAR", r"SAR|riyals?|ريال")]
+
+
 def _amounts(sentence):
-    """Money amounts with unit words: 'EGP 2.03 billion', '2.03 مليار جنيه'."""
+    """Money amounts with scale words and their currency: 'EGP 2.03 billion', 'US$102.7 million', '$4.78bn', '2.03 مليار جنيه'.
+    Returns (value, tolerance, printed, position, currency or None)."""
     s = digits(sentence)
     out = []
-    for m in re.finditer(r"(?:EGP|LE|E£|L\.E\.?)\s*([\d.,]+)\s*(bn|billion|mn|million|m\b)|([\d.,]+)\s*(bn|billion|mn|million)\s*(?:EGP|LE|pounds)?", s, re.I):
-        num, unit = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
-        out.append((num, unit.lower(), m.start()))
-    for m in re.finditer(r"([\d.,]+)\s*(مليار|مليون)\s*(?:جنيه)?", s):
-        out.append((m.group(1), m.group(2), m.start()))
+    before = "|".join(f"(?P<b_{c}>{rx})" for c, rx in CUR_BEFORE)
+    after = "|".join(f"(?P<a_{c}>{rx})" for c, rx in CUR_AFTER)
+    for m in re.finditer(rf"(?:(?:{before})\s*)?(?P<num>\d[\d.,]*)\s*(?P<unit>bn|billion|mn|million|m\b|مليار|مليون)\s*(?:(?:{after})\b)?", s, re.I):
+        cur = next((k[2:] for k, v in m.groupdict().items() if v and k[:2] in ("b_", "a_")), None)
+        if m.group("unit").lower() == "m" and not any(v for k, v in m.groupdict().items() if v and k.startswith("b_")):
+            continue   # a bare 'm' is a scale only after a currency ('$4.8m'); '9M 2026' is a period
+        out.append((m.group("num"), m.group("unit").lower(), m.start(), cur))
     res = []
-    for num, unit, pos in out:
+    for num, unit, pos, cur in out:
+        num = num.rstrip(".,")
         try:
             v = float(num.replace(",", ""))
         except ValueError:
             continue
         mult = 1e9 if unit in ("bn", "billion", "مليار") else 1e6
         decimals = len(num.split(".")[1]) if "." in num else 0
-        res.append((v * mult, mult * 10 ** (-decimals), f"{num} {unit}", pos))   # value, one unit of the last printed digit (press rounds or truncates), as printed
+        # value, one unit of the last printed digit (press rounds or truncates), as printed, currency named in the text
+        res.append((v * mult, mult * 10 ** (-decimals), f"{num} {unit}" + (f" {cur}" if cur else ""), pos, cur))
     return res
 
 
 def _metric(sentence, pos):
+    """The results line an amount belongs to: the nearest metric word before it (or just after, as in 'EGP 2bn net profit'),
+    unless a non-results noun ('new awards of', 'backlog of', 'a loan of') sits between that word and the amount."""
     s = ar_norm(sentence.lower())[:pos + 40]
     best = None
     for m, rx in METRIC_WORDS:
         for hit in re.finditer(rx, s):
             if best is None or hit.start() > best[1]:
-                best = (m, hit.start())
-    return best[0] if best else None
+                best = (m, hit.start(), hit.end())
+    if not best:
+        return None
+    between = s[best[2]:pos] if best[1] < pos else s[pos:best[1]]
+    if NOT_RESULTS.search(between) or (best[1] < pos and pos - best[2] > 90):
+        return None
+    return best[0]
 
 
 def store(iid, topic, field, value_num, value_text, unit, period, kind, url, source_name, trust, published, quote, via, status, note, run_id):
@@ -170,7 +191,7 @@ def provider_financials(run, iss, lst, log):
         h = r.text
         m = re.search(r"data:\{datekey:\[([^\]]*)\]", h)
         if not m:
-            notes.append(f"{label}: no data block")
+            notes.append(f"{label}: the provider publishes no financial statements for this listing" if r.status_code == 404 else f"{label}: no financial data on the provider page")
             continue
         dates = re.findall(r'"([\d-]{10})"', m.group(1))
         cur = re.search(r'financial:"([A-Z]{3})"', h)
@@ -214,12 +235,38 @@ def provider_financials(run, iss, lst, log):
     return n, "; ".join(notes)
 
 
+LEGAL_WORDS = r"\b(company|co|corp|corporation|plc|pjsc|psc|s\.?\s?a\.?\s?e\.?|sae|for|the|inc|ltd|limited)\b"
+
+
+def entity_terms(iss):
+    """English search/match term for the issuer and the other listed companies that share its first word.
+    'Orascom Construction PLC' -> 'Orascom Construction' because Orascom Development / Orascom Investment exist;
+    'Juhayna Food Industries' -> 'Juhayna' (no other issuer starts with it)."""
+    core = re.sub(r"\s+", " ", re.sub(LEGAL_WORDS, " ", iss["name"] or "", flags=re.I).replace(".", " ")).strip()
+    words = core.split()
+    if not words:
+        return "", []
+    brand = words[0]
+    sib = [r["name"] for r in db.rows("SELECT name FROM issuer WHERE id<>? AND (name LIKE ? OR name LIKE ?)", (iss["id"], brand + " %", brand + "-%"))]
+    sib = [n for n in sib if re.sub(LEGAL_WORDS, " ", n, flags=re.I).split()[:2] != words[:2]]
+    term = " ".join(words[:2]) if sib and len(words) > 1 else brand
+    sib_terms = list(dict.fromkeys(" ".join(re.sub(LEGAL_WORDS, " ", n, flags=re.I).split()[:2]) for n in sib))
+    return term, [s for s in sib_terms if s.lower() != term.lower()]
+
+
 def press(run, iss, log):
-    names_en = [iss["name"]]
     brands = [a["alias"] for a in db.rows("SELECT alias FROM issuer_alias WHERE issuer_id=? AND status='verified' AND lang='ar' ORDER BY kind", (iss["id"],))]
-    brand_en = re.sub(r"\b(company|co|s\.?a\.?e\.?|for|the|industries|holding|group|development|developments)\b", "", iss["name"], flags=re.I).split()[0] if iss["name"] else ""
+    brand_en, siblings = entity_terms(iss)
+    # the currency the extracted statements are in (best evidence), else the issuer's recorded reporting currency
+    rep_cur = db.scalar("SELECT currency FROM fin_fact WHERE issuer_id=? GROUP BY currency ORDER BY COUNT(*) DESC LIMIT 1", (iss["id"],)) \
+        or iss.get("reporting_currency") or {"EG": "EGP", "SA": "SAR", "AE": "AED", "US": "USD"}.get(iss["market"])
+    mkt_cur = {"EG": "EGP", "SA": "SAR", "AE": "AED", "US": "USD"}.get(iss["market"])
     found = opened = figures = 0
     leads = []
+    why = {}   # rejected candidates by reason - reported in the run so '0 figures' is explainable
+
+    def reject(reason, n=1):
+        why[reason] = why.get(reason, 0) + n
     for src in sources():
         if iss["market"] not in src.get("markets", []):
             continue
@@ -245,7 +292,11 @@ def press(run, iss, log):
             for hit in hits:
                 title = htmlmod.unescape(re.sub(r"<[^>]+>", "", hit["title"]["rendered"]))
                 if ar_norm(q.lower()) not in ar_norm(title.lower()):
+                    reject("headline does not name the company")
                     continue   # the headline must name the company
+                if any(s.lower() in title.lower() for s in siblings) and src["lang"] == "en" and q.lower() not in title.lower().replace("’s", "").replace("'s", ""):
+                    reject("about a different listed company with a similar name")
+                    continue
                 found += 1
                 try:
                     page = net.get(hit["link"], timeout=30)
@@ -261,19 +312,26 @@ def press(run, iss, log):
                 if re.search(r"تابعه|subsidiary|شركه\s+تابعه", ar_norm(title.lower())):
                     head_period = (None, None, None)
                     sentences = []   # article about a subsidiary: not a source of the issuer's figures
+                art_figs = 0
                 for sent in sentences[:40]:
                     sn = ar_norm(sent.lower())
+                    amts = _amounts(sent)
                     if ar_norm(q.lower()) not in sn:
+                        if amts:
+                            reject("amount in a sentence that does not name the company")
                         continue   # figures only from sentences that name the company itself
                     label0, pe0, months0 = _period(sent, pub)
                     if not pe0:
                         label0, pe0, months0 = head_period   # the headline names the period ("خلال 9 أشهر")
                     if not pe0:
+                        if amts:
+                            reject("amount without a stated reporting period")
                         continue
                     cmpm = COMPARE_WORD.search(ar_norm(digits(sent)))
-                    for val, tol, printed, pos in _amounts(sent):
+                    for val, tol, printed, pos, cur in amts:
                         metric = _metric(sent, pos)
                         if not metric:
+                            reject("amount is not revenue / profit (e.g. backlog, contract or loan value)")
                             continue
                         label, pe, months = label0, pe0, months0
                         if cmpm and pos > cmpm.start():
@@ -281,10 +339,25 @@ def press(run, iss, log):
                             pe = f"{int(pe0[:4]) - 1}{pe0[4:]}"
                             label = re.sub(r"20\d\d", str(int(pe0[:4]) - 1), label0)
                         kind = "estimate" if ESTIMATE.search(ar_norm(sent)) else "published"
-                        st, note = compare(iss["id"], metric, pe, months, val, tol) if kind == "published" else ("info", "explicitly an expectation / target - not compared with reported figures")
-                        if store(iss["id"], "results", metric, val, printed, "EGP", label, kind, hit["link"], src["name"], src["trust"], pub, sent[:400],
+                        if cur is None and mkt_cur == rep_cur:
+                            cur, cur_note = rep_cur, f" (currency not printed next to the amount; taken as {rep_cur}, the reporting currency)"
+                        else:
+                            cur_note = ""
+                        if kind != "published":
+                            st, note = "info", "explicitly an expectation / target - not compared with reported figures"
+                        elif cur is None:
+                            st, note = "info", f"currency not stated; the statements are in {rep_cur} and the shares trade in {mkt_cur}, so it is not compared"
+                        elif cur != rep_cur:
+                            st, note = "info", f"stated in {cur}; the statements are in {rep_cur} - not compared"
+                        else:
+                            st, note = compare(iss["id"], metric, pe, months, val, tol)
+                            note += cur_note
+                        if store(iss["id"], "results", metric, val, printed, cur, label, kind, hit["link"], src["name"], src["trust"], pub, sent[:400],
                                  f"{src['name']} search: {q}", st, note, run.id if run else None):
                             figures += 1
+                        art_figs += 1
+                if not art_figs and not sentences:
+                    reject("article about a subsidiary - not a source of the issuer's own figures")
                 store(iss["id"], "announcement", "article", None, title, None, None, "published", hit["link"], src["name"], src["trust"], pub, title,
                       f"{src['name']} search: {q}", "info", "article opened; supporting sentences stored with each figure", run.id if run else None)
         elif src["type"] == "google-news-rss":
@@ -302,8 +375,13 @@ def press(run, iss, log):
                 srcel = it.find("source")
                 pub = it.findtext("pubDate") or ""
                 leads.append(title)
+                if any(s.lower() in title.lower() for s in siblings) and q.lower() not in title.lower():
+                    continue
                 store(iss["id"], "announcement", "headline", None, title, None, None, "published", it.findtext("link"), (srcel.text if srcel is not None else src["name"]),
                       "discovery", pub[:16], title, f"Google News RSS: {gq}", "lead", "headline only - discovered via Google News; figures are not taken from headlines", run.id if run else None)
+    if why:
+        log("rejected candidates: " + "; ".join(f"{n} × {r}" for r, n in sorted(why.items(), key=lambda x: -x[1])))
+    press.last_rejections = why
     return found, opened, figures, len(leads)
 
 
@@ -316,10 +394,14 @@ def run_research(run, iss, lst, seq):
         msgs.append(f"data provider: {n} new observations" + (f" ({note})" if note else ""))
     except Exception as e:
         msgs.append(f"data provider failed: {str(e)[:80]}")
+    press_ok = True
     try:
         found, opened, figs, leads = press(run, iss, log)
-        msgs.append(f"press: {found} articles naming the company, {opened} opened, {figs} new figures with supporting sentences; {leads} headline leads")
+        rej = getattr(press, "last_rejections", {}) or {}
+        msgs.append(f"press: {found} articles naming the company, {opened} opened, {figs} new figures with supporting sentences; {leads} headline leads"
+                    + (" (not used: " + "; ".join(f"{n} {r}" for r, n in sorted(rej.items(), key=lambda x: -x[1])) + ")" if rej else ""))
     except Exception as e:
+        press_ok = False
         msgs.append(f"press search failed: {str(e)[:80]}")
     rows = db.rows("SELECT status, COUNT(*) n FROM research_item WHERE issuer_id=? AND topic='results' GROUP BY status", (iss["id"],))
     tally = ", ".join(f"{r['n']} {r['status']}" for r in rows)
@@ -328,5 +410,8 @@ def run_research(run, iss, lst, seq):
     for r in db.rows("SELECT field, period, value_text, source_name, status, compare_note FROM research_item WHERE issuer_id=? AND run_id=? AND topic='results' AND status IN ('conflict','consistent') LIMIT 12", (iss["id"], run.id)):
         run.change("research", f"{r['field']} {r['period']} · {r['source_name']}", "conflict" if r["status"] == "conflict" else "unchanged", None, r["value_text"], r["compare_note"])
     from .extract import fresh
-    fresh(iss["id"], "ownership", True, False, "checked")
+    own = db.scalar("SELECT COUNT(*) FROM research_item WHERE issuer_id=? AND topic='ownership'", (iss["id"],)) + \
+        db.scalar("SELECT COUNT(*) FROM ownership WHERE issuer_id=?", (iss["id"],))
+    # a check that found nothing is recorded as such - it must not make missing ownership data look current
+    fresh(iss["id"], "ownership", bool(own), False, "checked" if own else "checked, no ownership data found", None if own else "no ownership source returned data for this issuer")
     return text

@@ -164,50 +164,159 @@ def set_symbol(listing_id, provider, sym, resolution=None):
 
 
 # ----------------------------------------------------------------------------- stages
+def _verify_provider_symbol(sa, lst, ticker):
+    """Does the provider page for `ticker` describe THIS listing? Returns (ok, evidence dict, reason)."""
+    probe = dict(lst, ticker=ticker)
+    try:
+        prof = sa.profile(probe)
+        if prof.get("isin"):
+            ok = prof["isin"].upper() == (lst.get("isin") or "").upper()
+            return ok, {"method": "ISIN printed on the provider's company page", "isin": prof["isin"], "url": prof["url"]}, None if ok else f"provider ISIN {prof['isin']} is not {lst.get('isin')}"
+    except FetchError as e:
+        if getattr(e, "status", None) != 404 and "HTTP 404" not in str(e):
+            return False, {}, f"{ticker}: {e}"
+    try:
+        o = sa.overview(probe)
+    except FetchError as e:
+        return False, {}, f"{ticker}: {e}"
+    want_ex = lst["exchange_code"].split("-", 1)[1]
+    same_name = norm_name(o.get("name_full") or "") == norm_name(lst["name"])
+    same_ex = (o.get("exchange_code") or "").upper() == want_ex.upper()
+    same_cur = not lst.get("currency") or o.get("currency") == lst["currency"]
+    ev = {"method": "full name, exchange and trading currency match the provider's quote page (the provider shows no ISIN)",
+          "name": o.get("name_full"), "exchange": o.get("exchange_code"), "currency": o.get("currency"), "url": o["url"]}
+    if same_name and same_ex and same_cur:
+        return True, ev, None
+    return False, ev, f"{ticker}: provider page is {o.get('name_full')} on {o.get('exchange_code')} in {o.get('currency')}"
+
+
 def stage_resolve(run, iss, lst):
+    """Resolve the exchange ticker and provider symbols for the primary listing from trustworthy evidence.
+    Issuer-published listing facts come first; provider candidates are each checked on their own, so one missing
+    provider page never stops the others. Verified mappings are stored with their evidence and reused."""
+    from . import identity
     seq = run.seq("resolve")
     run.begin(seq)
-    market = iss["market"]
     notes = []
     if not lst:
         run.end(seq, "failed", "No exchange listing on record for this issuer")
         return None
-    if market == "EG" and not lst.get("ticker"):
-        sa = providers.get("stockanalysis")
-        run.detail(seq, "Ticker not on the EGX roster - matching the roster name to the provider's EGX symbol list, then verifying the ISIN")
-        try:
-            tl = sa.ticker_list("EG-EGX")
-            cands = sorted(((name_score(lst["name"], it["name"]), it) for it in tl["items"]), key=lambda x: -x[0])[:4]
-            verified = None
-            for score, it in cands:
-                if score < 0.34:
-                    break
-                probe = dict(lst, ticker=it["ticker"])
-                prof = sa.profile(probe)
-                if prof.get("isin") and prof["isin"].upper() == (lst.get("isin") or "").upper():
-                    verified = (it, prof, score)
-                    break
-                notes.append(f"{it['ticker']} rejected: ISIN {prof.get('isin')} does not match roster ISIN {lst.get('isin')}")
-            if verified:
-                it, prof, score = verified
-                con = db.conn()
+    sa = providers.get("stockanalysis")
+    con = db.conn()
+    if not lst.get("ticker"):
+        run.detail(seq, "Ticker not on the exchange roster - looking for the ISIN on the issuer's own pages, then checking provider symbols")
+        # 1. the issuer's own pages
+        facts, read = identity.find_issuer_listing_facts(iss, lambda m: run.detail(seq, m))
+        mine = facts.get(lst["exchange_code"])
+        if not mine and (facts.get("_") or {}).get("isin") == (lst.get("isin") or "").upper():
+            mine = facts["_"]
+        if mine and mine.get("isin") == (lst.get("isin") or "").upper() and mine.get("ticker"):
+            with db.write_lock():
+                con.execute("UPDATE listing SET ticker=? WHERE id=?", (mine["ticker"], lst["id"]))
+                con.commit()
+            identity.record(lst["id"], "exchange_ticker", {"method": "published by the issuer next to the listing's ISIN", "ticker": mine["ticker"], "isin": mine["isin"],
+                                                           "currency": mine.get("currency"), "url": mine["url"], "quote": mine["quote"]})
+            run.change("identity", "ticker", "added", None, mine["ticker"], f"{mine['quote']} ({mine['url']})")
+            notes.append(f"Ticker {mine['ticker']} and ISIN {mine['isin']} confirmed on the issuer's own page ({mine['url']})")
+            if mine.get("currency") and lst.get("currency") and mine["currency"] != lst["currency"]:
+                notes.append(f"issuer states trading currency {mine['currency']} (roster: {lst['currency']})")
+            if not iss.get("website"):
+                root = identity._site_root(mine["url"])
                 with db.write_lock():
-                    con.execute("UPDATE listing SET ticker=? WHERE id=?", (it["ticker"], lst["id"]))
+                    con.execute("UPDATE issuer SET website=?, updated_at=? WHERE id=? AND website IS NULL", (root.rstrip("/").split("//", 1)[1], now_iso(), iss["id"]))
                     con.commit()
-                set_symbol(lst["id"], "stockanalysis", it["ticker"], {"method": "name match + ISIN verified on provider profile", "score": round(score, 2), "isin": prof["isin"], "at": now_iso(), "url": prof["url"]})
-                lst = db.row("SELECT * FROM listing WHERE id=?", (lst["id"],))
-                run.change("identity", "ticker", "added", None, it["ticker"], f"ISIN {prof['isin']} verified on {prof['url']}")
-                notes.insert(0, f"Ticker {it['ticker']} resolved and ISIN {prof['isin']} verified")
-            else:
-                run.end(seq, "failed", "Could not resolve a ticker whose ISIN matches the EGX roster. " + "; ".join(notes))
-                return lst
-        except FetchError as e:
-            run.end(seq, "failed", f"Ticker resolution failed: {e}")
+                run.change("profile", "website", "added", None, root, f"the site prints this listing's ISIN {mine['isin']}")
+            added = identity.add_other_listings(iss, lst, facts, run)
+            if added:
+                notes.append("other listings reported by the issuer: " + "; ".join(added))
+                for a_ in added:
+                    run.change("identity", "listing", "added", None, a_, mine["url"])
+            lst = db.row("SELECT * FROM listing WHERE id=?", (lst["id"],))
+        elif read:
+            notes.append(f"the issuer's pages read ({len(read)}) do not print this listing's ISIN")
+        # 2. provider candidates (search API + exchange list), each verified separately
+        if not lst.get("ticker") and sa:
+            cands = []
+            slug = {"EG-EGX": "egx", "AE-ADX": "adx", "AE-DFM": "dfm", "SA-MAIN": "tadawul"}.get(lst["exchange_code"])
+            try:
+                for it in sa.search(lst["name"]):
+                    if it["slug"] == slug:
+                        cands.append((1.0, it["ticker"], it["name"]))
+            except FetchError as e:
+                notes.append(f"provider search unavailable ({e})")
+            try:
+                tl = sa.ticker_list(lst["exchange_code"])
+                if tl:
+                    cands += [(name_score(lst["name"], it["name"]), it["ticker"], it["name"]) for it in tl["items"]]
+            except FetchError as e:
+                notes.append(f"provider exchange list unavailable ({e})")
+            if not any(sc >= 0.34 for sc, _, _ in cands):
+                # spellings differ between the roster and providers ('Abou Kir' / 'Abu Qir'): search each distinctive
+                # word; every candidate still has to pass the ISIN / name-exchange-currency check below
+                for w in [w for w in norm_name(lst["name"]) if len(w) >= 5][:3]:
+                    try:
+                        for it in sa.search(w):
+                            if it["slug"] == slug:
+                                # a symbol found by a distinctive word is worth an ISIN check even if its full name scored low
+                                cands = [c for c in cands if c[1] != it["ticker"]] + [(0.34, it["ticker"], it["name"])]
+                    except FetchError:
+                        break
+                if not cands:
+                    notes.append("no provider symbol resembles the roster name")
+            tried = set()
+            for score, t, nm in sorted(cands, key=lambda x: -x[0]):
+                if score < 0.34 or t in tried or len(tried) >= 6:
+                    continue
+                tried.add(t)
+                ok, ev, why = _verify_provider_symbol(sa, lst, t)
+                if ok:
+                    with db.write_lock():
+                        con.execute("UPDATE listing SET ticker=? WHERE id=?", (t, lst["id"]))
+                        con.commit()
+                    identity.record(lst["id"], "exchange_ticker", dict(ev, ticker=t, score=round(score, 2)))
+                    run.change("identity", "ticker", "added", None, t, ev["method"] + f" ({ev['url']})")
+                    notes.append(f"Ticker {t} resolved: {ev['method']}")
+                    lst = db.row("SELECT * FROM listing WHERE id=?", (lst["id"],))
+                    break
+                notes.append(f"{t} rejected - {why}")
+        if not lst.get("ticker"):
+            run.end(seq, "failed", "No ticker could be verified for ISIN " + (lst.get("isin") or "?") + ". " + "; ".join(notes)[:900])
             return lst
+    # provider symbol for the resolved exchange ticker: checked once, then reused
+    syms = json.loads(lst.get("symbols") or "{}")
+    if sa and "stockanalysis" not in syms and lst["exchange_code"] in ("EG-EGX", "AE-ADX", "AE-DFM", "SA-MAIN"):
+        ok, ev, why = _verify_provider_symbol(sa, lst, lst["ticker"])
+        if ok:
+            set_symbol(lst["id"], "stockanalysis", lst["ticker"], dict(ev, at=now_iso()))
+            notes.append(f"provider symbol {lst['exchange_code'].split('-', 1)[1]}:{lst['ticker']} checked - {ev['method']}")
+        elif why:
+            notes.append(f"provider symbol not confirmed: {why}")
+        lst = db.row("SELECT * FROM listing WHERE id=?", (lst["id"],))
+    # the provider's full company name for an ISIN-verified symbol is a verified English legal name: rosters often
+    # spell issuers differently ('Abou Kir Fertilizers' vs 'Abu Qir Fertilizers & Chemical Industries'), and documents
+    # are matched to the issuer by legal name
+    res = json.loads(lst.get("resolution") or "{}")
+    ev = res.get("stockanalysis") or res.get("exchange_ticker") or {}
+    if sa and lst.get("ticker") and "ISIN" in (ev.get("method") or "") and \
+            not db.scalar("SELECT 1 FROM issuer_alias WHERE issuer_id=? AND lang='en' AND kind='legal'", (iss["id"],)):
+        try:
+            o = sa.overview(lst)
+            nm = re.sub(r"\s*\((s\.?a\.?e\.?|sae)\)\s*$", "", o.get("name_full") or "", flags=re.I).strip()
+            if nm and norm_name(nm) != norm_name(iss["name"]):
+                from .aliases import save_alias
+                save_alias(iss["id"], nm, "en", "legal", {"source": "data provider company name for the ISIN-verified symbol", "url": o["url"],
+                                                          "isin": lst.get("isin"), "verified_by": ev.get("method"), "verified_url": ev.get("url")})
+                notes.append(f"English legal name '{nm}' recorded (provider name for the ISIN-verified symbol; roster spells it '{iss['name']}')")
+                run.change("identity", "legal name (en)", "added", None, nm, o["url"])
+        except FetchError:
+            pass
     cur = lst.get("currency")
-    msg = f"{iss['name']} · {lst['exchange_code'].split('-', 1)[1]} {lst.get('ticker') or '(no ticker)'} · ISIN {lst.get('isin') or 'n/a'} · trading currency {cur}"
+    msg = f"{iss['name']} · {lst['exchange_code'].split('-', 1)[1]} {lst.get('ticker')} · ISIN {lst.get('isin') or 'n/a'} · trading currency {cur}"
     if iss.get("reporting_currency") and iss["reporting_currency"] != cur:
         msg += f" · reports in {iss['reporting_currency']}"
+    others = db.rows("SELECT exchange_code, ticker, isin, currency FROM listing WHERE issuer_id=? AND id!=?", (iss["id"], lst["id"]))
+    if others:
+        msg += " · also listed: " + ", ".join(f"{o['exchange_code'].split('-', 1)[1]} {o['ticker'] or ''} ({o['currency'] or '?'})" for o in others)
     run.end(seq, "ok", msg + (". " + "; ".join(notes) if notes else ""))
     return lst
 
@@ -297,6 +406,28 @@ def _store_bars(lst_id, provider, bars, sid):
     return added
 
 
+def _history_problem(lst, bars, provider):
+    """Why a provider's daily series must not be stored for this listing (None if it is fine):
+    a forward-filled flat line, or a close that disagrees with the listing's accepted quote on the same trade date."""
+    if not bars:
+        return None
+    tail = [b["c"] for b in bars[-15:]]
+    if len(tail) >= 15 and max(tail) == min(tail):
+        flat_from = next((b["d"] for b in reversed(bars) if b["c"] != tail[-1]), bars[0]["d"])
+        why = f"series is flat at {tail[-1]:,.2f} since {flat_from} (forward-filled, not live trading)"
+    else:
+        why = None
+    q = db.row("""SELECT trade_date, price, provider FROM quote WHERE listing_id=? AND accepted=1 AND provider<>? ORDER BY obs_time DESC LIMIT 1""", (lst["id"], provider))
+    if q and q["trade_date"]:
+        b = next((b for b in bars if b["d"] == q["trade_date"]), None)
+        if b and q["price"] and abs(b["c"] / q["price"] - 1) > 0.15:
+            from .analytics import split_factor
+            splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
+            if abs(b["c"] / split_factor(splits, b["d"]) / q["price"] - 1) > 0.15:
+                return (why + "; " if why else "") + f"close {b['c']:,.2f} on {b['d']} vs the accepted {q['provider']} quote {q['price']:,.2f} ({b['c'] / q['price'] - 1:+.0%}) - not this listing's price series"
+    return why if why and q else None
+
+
 def stage_history(run, iss, lst):
     market = iss["market"]
     any_ok = False
@@ -314,6 +445,16 @@ def stage_history(run, iss, lst):
                     continue
                 d = p.chart(sym, rng="10y")
                 bars = d["bars"]
+                bad = _history_problem(lst, bars, p.id)
+                if bad:
+                    con = db.conn()
+                    with db.write_lock():
+                        gone = con.execute("DELETE FROM price_bar WHERE listing_id=? AND provider=?", (lst["id"], p.id)).rowcount
+                        con.commit()
+                    if gone:
+                        run.change("price", f"{p.id} daily bars", "rejected", gone, None, f"{sym}: {bad}")
+                    run.end(seq, "rejected", f"{sym}: {bad}. Series not stored" + (f"; {gone} bars stored earlier from this provider removed" if gone else ""), url=d["url"])
+                    continue
                 latest = market_latest_date(market) or date.today().isoformat()
                 stale_note = ""
                 if bars and bars[-1]["d"] < (date.fromisoformat(latest[:10]) - timedelta(days=10)).isoformat():
@@ -550,7 +691,7 @@ def stage_profile(run, iss, lst):
     run.begin(seq)
     p = providers.get("stockanalysis")
     try:
-        prof = p.profile(lst)
+        prof = p.profile_any(lst)
     except Exception as e:
         run.end(seq, "failed", f"{e} - saved profile kept")
         fresh(iss["id"], "company", False, False, "check failed", str(e))
@@ -569,6 +710,12 @@ def stage_profile(run, iss, lst):
                 if s and s["provider"] == "manual":
                     continue  # keep the hand-written description from the saved analysis
             upd[col] = val
+    # the currency the issuer's own statements are printed in outranks a provider's 'reporting currency'
+    stmt_cur = db.scalar("""SELECT currency FROM fin_fact WHERE issuer_id=? AND method NOT LIKE 'SEC%' GROUP BY currency ORDER BY COUNT(*) DESC LIMIT 1""", (iss["id"],))
+    if stmt_cur and upd.get("reporting_currency") and upd["reporting_currency"] != stmt_cur:
+        upd.pop("reporting_currency")
+    if stmt_cur and cur.get("reporting_currency") != stmt_cur and not upd.get("reporting_currency"):
+        upd["reporting_currency"] = stmt_cur
     if prof.get("fiscal_year") and prof["fiscal_year"].endswith("December") and cur.get("fye_month") != 12:
         upd["fye_month"] = 12
     con = db.conn()
@@ -583,7 +730,8 @@ def stage_profile(run, iss, lst):
         for ex in prof.get("executives", []):
             _upsert_person(con, iss["id"], ex["person"], ex["role"], None, None, None, sid, prof["url"], "S&P Global Market Intelligence via stockanalysis.com", prof.get("as_of"), run)
         con.commit()
-    run.end(seq, "ok" if upd else "unchanged", (f"Updated: {', '.join(upd)}" if upd else "Profile checked - unchanged") + f"; {len(prof.get('executives', []))} executives listed (as of {prof.get('as_of')})", url=prof["url"])
+    run.end(seq, "ok" if upd else "unchanged", (f"Updated: {', '.join(upd)}" if upd else "Profile checked - unchanged")
+            + (f"; {len(prof.get('executives', []))} executives listed (as of {prof.get('as_of')})" if prof.get("page") != "quote overview" else f"; {prof.get('note')} - no executives listed there"), url=prof["url"])
     # logo
     if not cur.get("logo") and (upd.get("website") or cur.get("website")):
         try:
@@ -633,6 +781,7 @@ def stage_leadership(run, iss):
     if not reg:
         n = db.scalar("SELECT COUNT(*) FROM person_role WHERE issuer_id=?", (iss["id"],))
         run.end(seq, "skipped", f"No official leadership page registered for this issuer (config/issuer-pages.json). {n} people known from data providers.")
+        fresh(iss["id"], "leadership", bool(n), False, "checked, no official leadership page" if not n else "checked", None)
         return
     ok = 0
     fails = []
@@ -709,7 +858,7 @@ def summarize(run, iss):
         if ds and ds[0]["status"] == "failed":
             parts.append("Reporting source not found (" + (ds[0]["detail"] or "")[:160] + ")")
         else:
-            parts.append(("Reused the saved reporting source" if dv.get("source") == "saved" else "Discovered the issuer's investor-relations source") + f"; located {dv.get('located', 0)} financial documents")
+            parts.append({"saved": "Reused the saved reporting source", "registered": "Read the registered investor-relations source"}.get(dv.get("source"), "Discovered the issuer's investor-relations source") + f"; located {dv.get('located', 0)} financial documents")
             for m in dv.get("msgs", []):
                 parts.append(m)
     q = st("quote")
@@ -787,7 +936,8 @@ def plan_for(iss, lst):
         info = providers.get("disclosures").source_for(iss["id"], lst["exchange_code"] if lst else "")
         if info:
             plan.append(("filings", "disclosures", f"Find disclosures · {info['kind']}", info.get("url")))
-            plan.append(("figures", "disclosures", "Extract figures · PDF text + OCR of statements", info.get("url")))
+            plan.append(("figures", "disclosures", "Read registered source · older disclosure engine (locates documents)", info.get("url")))
+            plan.append(("figures", "statements", "Extract statements · current extractor: text layer, OCR where scanned, column periods and statement totals verified", info.get("url")))
         elif market == "EG":
             # no configured source: profile first (it supplies the ISIN-verified website), then discovery
             plan.append(("profile", "stockanalysis", "Company profile & website · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
@@ -844,6 +994,14 @@ def _execute(run, issuer_id):
             stage_sec(run, iss)
         elif run.seq("filings", "disclosures") is not None:
             stage_engine(run, iss, lst)
+            run.flush_changes()
+            if run.seq("figures", "statements") is not None:
+                from . import autoextract
+                try:
+                    run.outcome["discovery"] = autoextract.extract_located(run, db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,)), run.seq("figures", "statements"))
+                except Exception as e:
+                    traceback.print_exc()
+                    run.end(run.seq("figures", "statements"), "failed", f"Statement extraction failed: {str(e)[:200]} - saved figures kept")
         elif run.seq("discover") is not None:
             if lst and lst.get("ticker"):
                 stage_profile(run, iss, lst)

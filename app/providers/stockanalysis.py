@@ -167,6 +167,65 @@ class StockAnalysis(Provider):
             "credit": "S&P Global Market Intelligence" if "S&amp;P Global Market Intelligence" in h or "S&P Global Market Intelligence" in h else None,
         }
 
+    def search(self, query):
+        """Provider symbol search: [{'slug': 'egx', 'ticker': 'ORAS', 'name': 'Orascom Construction PLC'}]."""
+        from urllib.parse import quote as q
+        url = f"https://stockanalysis.com/api/search?q={q(query)}"
+        r = net.get(url, timeout=20)
+        if r.status_code != 200:
+            raise net.FetchError(f"stockanalysis.com search HTTP {r.status_code}", r.status_code, url)
+        try:
+            data = r.json().get("data") or []
+        except ValueError:
+            return []
+        out = []
+        for d in data:
+            s = d.get("s") or ""
+            if "/" in s and d.get("st") == "s":
+                slug, t = s.split("/", 1)
+                out.append({"slug": slug, "ticker": t, "name": d.get("n")})
+        return out
+
+    def overview(self, listing):
+        """Identity and 'About' facts printed on the quote page itself. Used to verify a candidate symbol (full name,
+        exchange, trading currency) and as the profile when the separate /company/ page does not exist."""
+        url = self.base(listing)
+        if not url:
+            raise net.FetchError("No ticker resolved for this listing yet")
+        h, raw, hh = self._get(url)
+        lines = _text(h)
+
+        def after(label):
+            for i, x in enumerate(lines):
+                if x == label and i + 1 < len(lines):
+                    return lines[i + 1]
+            return None
+        cur = re.search(r'curr:\{main:"([A-Z]{3})",price:"([A-Z]{3})"', h)
+        name_full = re.search(r'nameFull:"([^"]+)"', h)
+        ex_code = re.search(r'exchange_code:"([^"]+)"', h)
+        desc = _field(h, "description")
+        emp = after("Employees")
+        return {"url": url, "raw": raw, "hash": hh, "page": "quote overview",
+                "name_full": htmlmod.unescape(name_full.group(1)) if name_full else None,
+                "exchange_code": ex_code.group(1) if ex_code else None,
+                "currency": cur.group(2) if cur else None, "fin_currency": cur.group(1) if cur else None,
+                "description": htmlmod.unescape(desc) if isinstance(desc, str) and len(desc) > 60 else None,
+                "employees": int(emp.replace(",", "")) if emp and emp.replace(",", "").isdigit() else None,
+                "ticker": after("Ticker Symbol"), "isin": None, "website": None, "industry": None, "sector": None, "founded": None,
+                "reporting_currency": None, "fiscal_year": None, "executives": [], "as_of": None,   # a quote page shows the trading currency, not the reporting currency
+                "credit": "S&P Global Market Intelligence" if "S&P Global Market Intelligence" in h or "S&amp;P Global Market Intelligence" in h else None}
+
+    def profile_any(self, listing):
+        """The /company/ profile page, or - where the provider has none for this listing (HTTP 404) - the quote page's overview."""
+        try:
+            return self.profile(listing)
+        except net.FetchError as e:
+            if getattr(e, "status", None) == 404 or "HTTP 404" in str(e):
+                o = self.overview(listing)
+                o["note"] = "the provider has no company-profile page for this listing; description and headcount taken from its quote page"
+                return o
+            raise
+
     def ticker_list(self, exchange_code):
         url = LIST_PAGE.get(exchange_code)
         if not url:

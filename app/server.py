@@ -14,6 +14,32 @@ from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
 app = FastAPI(title="Equity Research Platform", docs_url="/api/docs")
+APP_VERSION = "2026.11.27"
+STARTED_AT = db.now_iso()
+
+
+def _build_id():
+    """Short fingerprint of the code this process loaded (Python sources + web assets), so a page can be matched to a copy."""
+    import hashlib
+    h = hashlib.sha256()
+    for folder in (os.path.join(ROOT, "app"), os.path.join(ROOT, "app", "providers"), WEB):
+        for name in sorted(os.listdir(folder)):
+            p = os.path.join(folder, name)
+            if os.path.isfile(p) and name.endswith((".py", ".js", ".css", ".html", ".ps1")):
+                with open(p, "rb") as f:
+                    h.update(name.encode() + f.read())
+    return h.hexdigest()[:10]
+
+
+BUILD = _build_id()
+
+
+@app.middleware("http")
+async def _no_stale_assets(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"   # always revalidate (ETag), so an edited app.js is never served from cache
+    return resp
 RANGES = {"1M": 31, "3M": 92, "6M": 183, "YTD": None, "1Y": 366, "3Y": 1096, "5Y": 1827, "MAX": 100000}
 
 
@@ -61,8 +87,16 @@ def company_row(r):
     return r
 
 
+# "Extracted & checked" needs a meaningful statement for at least one period: an income statement with revenue and a
+# profit line, or a balance sheet with at least two of assets / liabilities / equity. A lone figure is 'partial'.
+CORE_SQL = """(EXISTS (SELECT 1 FROM fin_fact a JOIN fin_fact b ON b.issuer_id=a.issuer_id AND b.period_end=a.period_end AND b.duration=a.duration
+                       WHERE a.issuer_id=i.id AND a.metric IN ('revenue','nii') AND b.metric IN ('netProfit','npOwners')
+                       AND COALESCE(a.review_status,'')<>'disputed' AND COALESCE(b.review_status,'')<>'disputed')
+               OR COALESCE((SELECT COUNT(DISTINCT f.metric) n FROM fin_fact f WHERE f.issuer_id=i.id AND f.duration='I' AND f.metric IN ('assets','liabilities','equity')
+                            AND COALESCE(f.review_status,'')<>'disputed' GROUP BY f.period_end ORDER BY n DESC LIMIT 1), 0) >= 2)"""
 COVERAGE_SQL = {
-    "verified": "EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id AND COALESCE(f.review_status,'')<>'disputed')",
+    "verified": CORE_SQL,
+    "partial": f"NOT {CORE_SQL} AND EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id AND COALESCE(f.review_status,'')<>'disputed')",
     "filings": "NOT EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id AND COALESCE(f.review_status,'')<>'disputed') AND EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id)",
     "incomplete": "EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id AND fl.doc_kind='statements' AND fl.period_end > COALESCE((SELECT MAX(f.period_end) FROM fin_fact f WHERE f.issuer_id=i.id AND f.duration<>'I'),'0'))",
     "listing": "NOT EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id) AND NOT EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id)",
@@ -229,7 +263,8 @@ def api_company(iid: str):
                        UNION SELECT source_id FROM filing WHERE issuer_id=? UNION SELECT description_source_id FROM issuer WHERE id=?) GROUP BY provider, kind, url ORDER BY retrieved_at DESC""", (iid,) * 6)
     memberships = db.rows("""SELECT e.index_id, s.short, MAX(e.effective_date) d, (SELECT e2.action FROM membership_event e2 WHERE e2.index_id=e.index_id AND e2.listing_id=e.listing_id ORDER BY e2.effective_date DESC LIMIT 1) last_action
                              FROM membership_event e JOIN stock_index s ON s.id=e.index_id WHERE e.listing_id IN (SELECT id FROM listing WHERE issuer_id=?) GROUP BY e.index_id""", (iid,))
-    return j({"issuer": iss, "listings": listings, "quote": quote, "rejected_quotes": rejected, "last_bar": last_bar, "market_cap": mcap, "kpis": k,
+    fact_count = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND COALESCE(review_status,'')<>'disputed'", (iid,))
+    return j({"issuer": iss, "listings": listings, "quote": quote, "rejected_quotes": rejected, "last_bar": last_bar, "market_cap": mcap, "kpis": k, "fact_count": fact_count,
               "people": people, "owners": owners, "filings": filings, "runs": runs, "active_run": active["id"] if active else None,
               "coverage": analytics.coverage(iid), "sources": srcs, "memberships": memberships,
               "ratios": analytics.ratios(iid), "plan": [{"stage": s, "provider": p, "label": l, "url": u} for s, p, l, u in extract.plan_for(db.row("SELECT * FROM issuer WHERE id=?", (iid,)), lst)]})
@@ -315,6 +350,11 @@ STMT_METRICS = {"income": ("revenue", "grossProfit", "opProfit", "npOwners", "ne
                 "cashflow": ("cfo", "capex", "cfi", "cff")}
 
 
+STMT_CORE = {"income": lambda m: bool(m & {"revenue", "nii"}) and bool(m & {"netProfit", "npOwners"}),
+             "balance": lambda m: len(m & {"assets", "liabilities", "equity"}) >= 2,
+             "cashflow": lambda m: "cfo" in m and bool(m & {"cfi", "cff"})}
+
+
 @app.get("/api/company/{iid}/coverage")
 def api_coverage(iid: str):
     """Per reporting period: which primary statements are extracted, awaiting review or missing."""
@@ -342,7 +382,9 @@ def api_coverage(iid: str):
                 got = [f for f in facts if f["metric"] in mets and f["period_end"] == pe and f["duration"] != "I" and ((f["duration"] == "FY") == (kind == "annual"))]
             ls = [l for l in lines if l["statement"] == stmt and l["period_end"] == pe and (stmt == "balance" or ((l["months"] == 12) == (kind == "annual")))]
             flagged = sum(l["n"] for l in ls if l["status"] != "accepted")
-            stt = ("extracted" if not flagged else "extracted-flags") if got else ("review" if flagged else "missing")
+            core = STMT_CORE[stmt]({f["metric"] for f in got})
+            # a statement is 'extracted' only with its core lines; one stray figure is 'partial'
+            stt = (("extracted" if not flagged else "extracted-flags") if core else "partial") if got else ("review" if flagged else "missing")
             row["statements"][stmt] = {"status": stt, "metrics": sorted({f["metric"] for f in got}), "flagged": flagged, "ocr": any(f["ocr"] for f in got),
                                        "page": min([l["page"] for l in ls], default=None),
                                        "filing_id": got[0]["filing_id"] if got else (ls[0]["filing_id"] if ls else None)}
@@ -365,7 +407,7 @@ def api_coverage(iid: str):
         row["filing"] = primary
         row["other_documents"] = max(0, len(fl) - (1 if primary else 0))
         sts = [v["status"] for v in row["statements"].values()]
-        row["status"] = ("complete" if all(x.startswith("extracted") for x in sts) else "partial" if any(x.startswith("extracted") for x in sts)
+        row["status"] = ("complete" if all(x.startswith("extracted") for x in sts) else "partial" if any(x.startswith("extracted") or x == "partial" for x in sts)
                          else "awaiting review" if "review" in sts else "located, not extracted" if primary else "missing")
         out.append(row)
     return j({"periods": out})
@@ -419,6 +461,30 @@ def api_filing_lines(fid: int):
     return j({"filing": f, "statements": out})
 
 
+def _fresh_state(has_data, data_date, fr, max_days, date_label, gap=False):
+    """Display state for one data domain, kept separate from when it was last checked:
+    'no data' (nothing stored, whatever the last check said), 'current' / 'aging' / 'stale' from the data's own date,
+    plus the last attempt, last success and the last check's result (a failed recent check never makes data look current)."""
+    from datetime import datetime, timezone
+    fr = fr or {}
+    st = "no data"
+    if has_data and data_date:
+        try:
+            d = datetime.fromisoformat(str(data_date).replace("Z", "+00:00"))
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - d).total_seconds() / 86400
+        except ValueError:
+            age = 1e9
+        st = "current" if age <= max_days else "aging" if age <= max_days * 2 else "stale"
+        if gap and st == "current":
+            st = "aging"          # a newer filing exists that is not yet fully extracted
+    failed = bool(fr.get("last_attempt") and (not fr.get("last_success") or fr["last_attempt"] > fr["last_success"])
+                  and re.search(r"fail|error|not resolved", f"{fr.get('last_result') or ''} {fr.get('last_error') or ''}", re.I))
+    return {"state": st, "data_date": data_date, "date_label": date_label, "last_attempt": fr.get("last_attempt"), "last_success": fr.get("last_success"),
+            "result": fr.get("last_result"), "error": fr.get("last_error"), "last_check_failed": failed}
+
+
 @app.get("/api/company/{iid}/status")
 def api_company_status(iid: str):
     """Concise financial status: latest period found vs latest period extracted, gaps, freshness per domain."""
@@ -430,13 +496,21 @@ def api_company_status(iid: str):
     groups = {"income": {"revenue", "npOwners", "netProfit", "grossProfit", "opProfit", "nii"}, "balance": {"assets", "equity", "liabilities"}, "cashflow": {"cfo", "capex", "cfi", "cff"}}
 
     def stmts_for(pe):
+        """Per statement: 'extracted' only when its core lines are there (income: revenue + a profit line; balance: two of
+        assets / liabilities / equity; cash flow: operating + investing or financing); 'partial' when some lines are."""
+        core = {"income": lambda m: bool(m & {"revenue", "nii"}) and bool(m & {"netProfit", "npOwners"}),
+                "balance": lambda m: len(m & {"assets", "liabilities", "equity"}) >= 2,
+                "cashflow": lambda m: "cfo" in m and bool(m & {"cfi", "cff"})}
         out = {}
         for k, mets in groups.items():
             got = [f for f in facts if f["period_end"] == pe and f["metric"] in mets and ((k == "balance") == (f["duration"] == "I"))]
-            out[k] = "extracted" if any(f["review_status"] != "disputed" for f in got) else ("disputed" if got else "missing")
+            ok = {f["metric"] for f in got if f["review_status"] != "disputed"}
+            out[k] = "extracted" if core[k](ok) else "partial" if ok else ("disputed" if got else "missing")
         return out
-    extracted_periods = sorted({f["period_end"] for f in facts if f["duration"] != "I" and f["review_status"] != "disputed"}, reverse=True)
-    latest_ext = extracted_periods[0] if extracted_periods else None
+    periods = sorted({f["period_end"] for f in facts if f["review_status"] != "disputed"}, reverse=True)
+    # latest period with at least one complete statement; a lone figure does not make a period 'extracted'
+    latest_ext = next((pe for pe in periods if "extracted" in stmts_for(pe).values()), None)
+    latest_partial = next((pe for pe in periods if pe != latest_ext and pe > (latest_ext or "")), None)
     latest_found = stmt_filings[0] if stmt_filings else None
     gap = None
     if latest_found and (not latest_ext or latest_found["period_end"] > latest_ext or stmts_for(latest_found["period_end"]) != {"income": "extracted", "balance": "extracted", "cashflow": "extracted"}):
@@ -459,12 +533,13 @@ def api_company_status(iid: str):
     return j({
         "latest_found": latest_found, "latest_extracted": {"period_end": latest_ext, "statements": stmts_for(latest_ext) if latest_ext else None},
         "gap": gap, "facts": len(facts), "reviewed": reviewed, "disputed": disputed,
+        "latest_partial": {"period_end": latest_partial, "statements": stmts_for(latest_partial)} if latest_partial else None,
         "freshness": {
-            "prices": {"observed": q["obs_time"] if q else None, "checked": (fr.get("prices") or {}).get("last_attempt"), "result": (fr.get("prices") or {}).get("last_result")},
-            "financials": {"latest_period": latest_ext, "checked": (fr.get("financials") or {}).get("last_attempt"), "result": (fr.get("financials") or {}).get("last_result")},
-            "ownership": {"items": (owners["n"] or 0) + (own_research["n"] or 0), "checked": max(filter(None, [owners["at"], own_research["at"], (fr.get("ownership") or {}).get("last_attempt")]), default=None),
-                          "named_holders": owners["n"] or 0},
-            "leadership": {"people": people["n"] or 0, "checked": people["at"]},
+            "prices": _fresh_state(bool(q), q["obs_time"] if q else None, fr.get("prices"), 4, "observed"),
+            "financials": dict(_fresh_state(bool(latest_ext), latest_ext, fr.get("financials"), 200, "period end", gap=bool(gap)), latest_period=latest_ext),
+            "ownership": dict(_fresh_state(bool((owners["n"] or 0) + (own_research["n"] or 0)), max(filter(None, [owners["at"], own_research["at"]]), default=None), fr.get("ownership"), 120, "last confirmed"),
+                              items=(owners["n"] or 0) + (own_research["n"] or 0), named_holders=owners["n"] or 0),
+            "leadership": dict(_fresh_state(bool(people["n"]), people["at"], fr.get("leadership"), 180, "last confirmed"), people=people["n"] or 0),
         },
         "aliases": alias,
     })
@@ -598,9 +673,26 @@ def api_status():
               "runs": db.scalar("SELECT COUNT(*) FROM extraction_run"), "legacy_import": db.kv_get("legacy_import")})
 
 
+@app.get("/api/about")
+def api_about():
+    """Identify exactly which installation is serving this page."""
+    import sys
+    from .stmt_rules import EXTRACTOR_VERSION
+    return j({"app": "Equity Research Desk", "version": APP_VERSION, "build": BUILD, "extractor_version": EXTRACTOR_VERSION,
+              "started_at": STARTED_AT, "project_dir": ROOT, "database": os.path.abspath(db.DB_PATH),
+              "database_overridden": bool(os.environ.get("ERP_DB")), "web_dir": WEB, "pid": os.getpid(),
+              "python": sys.executable, "cwd": os.getcwd(), "port": int(os.environ.get("ERP_PORT", "8765"))})
+
+
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(WEB, "index.html"), headers={"Cache-Control": "no-cache"})
+    # script/style URLs carry the build id, so a browser holding an older app.js must fetch the current one
+    with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    for a in ("app.css", "chart.js", "app.js"):
+        html = html.replace(f"/static/{a}\"", f"/static/{a}?v={BUILD}\"")
+    html = html.replace("<body>", f'<body data-build="{BUILD}">', 1)
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 app.mount("/static", StaticFiles(directory=WEB), name="static")

@@ -95,7 +95,9 @@
         ${unchangedN ? `<tr><td colspan="4" class="muted small">${unchangedN} items re-confirmed unchanged (no duplicates created)</td></tr>` : ""}</tbody></table>` : "";
       $("#drawer-body").innerHTML = `${r.status === "running" ? `<div class="small muted">You can keep browsing - this panel and the Activity button track the run.</div>` : ""}
         <div class="progress"><span style="width:${r.status === "running" ? Math.max(pct, 4) : 100}%"></span></div>
-        <div class="small muted" style="margin-top:4px">${done} of ${r.steps.length} stages complete</div>
+        <div class="small muted" style="margin-top:4px">${r.status === "running" ? `${done} of ${r.steps.length} stages finished` : `${r.steps.length} stages finished`} ·
+          ${["ok", "unchanged", "failed", "skipped", "rejected"].map(k => [k, r.steps.filter(s => s.status === k).length]).filter(x => x[1]).map(([k, n]) => `<span class="tag ${k === "ok" ? "ok" : k === "failed" || k === "rejected" ? "bad" : k === "skipped" ? "warn" : ""}">${n} ${{ ok: "succeeded", unchanged: "unchanged", failed: "failed", skipped: "skipped", rejected: "rejected" }[k]}</span>`).join(" ")}</div>
+        ${r.status !== "running" && r.steps.some(s => ["failed", "skipped", "rejected"].includes(s.status)) ? `<div class="note ${r.steps.some(s => s.status === "failed") ? "bad" : ""} small" style="margin-top:8px"><b>Not completed in this run</b><br>${r.steps.filter(s => ["failed", "skipped", "rejected"].includes(s.status)).map(s => `<b>${esc(STATUS[s.status] || s.status)}</b> · ${esc(s.label.split("·")[0].trim())}: ${esc((s.detail || "").slice(0, 220))}`).join("<br>")}</div>` : ""}
         ${r.summary_text ? `<div class="summary ${r.status === "partial" ? "partial" : r.status === "failed" ? "failed" : ""}">${esc(r.summary_text)}</div>` : ""}
         ${(r.summary && r.summary.failed && r.summary.failed.length) ? `<div class="note bad small" style="margin-top:8px"><b>Failed checks</b> - previously verified data is kept and still shown:<br>${r.summary.failed.map(esc).join("<br>")}</div>` : ""}
         <ul class="steps">${steps}</ul>${chHTML}`;
@@ -197,7 +199,7 @@
     view.innerHTML = `<section class="hero"><div><div class="kicker">Market · ${esc(m.currency)} · ${esc(m.timezone)}</div><h1 style="margin-top:8px">${esc(m.name)}</h1>
       <p>${m.exchanges.map(e => `<b>${esc(e.short)}</b> ${esc(e.name)} - ${e.listings.toLocaleString()} listed securities`).join(" · ")}</p></div>
       <div style="text-align:right"><button class="btn teal" id="mrefresh">Refresh market data</button><div class="small muted" style="margin-top:6px">${m.last_run ? `Last refresh ${fmt.ago(m.last_run.started_at)}: ${esc(m.last_run.summary_text || m.last_run.status)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Not refreshed yet"}</div></div></section>
-      ${m.coverage ? `<div class="card card-b" style="margin-top:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><div class="kicker">Financial coverage</div><div style="margin-top:4px"><b class="num" style="font-size:20px">${m.coverage.verified}</b> companies with financials extracted &amp; checked · <b class="num">${m.coverage.incomplete}</b> with a newer filing still pending · <b class="num">${m.coverage.filings}</b> with filings but nothing extracted · <b class="num">${m.coverage.listing}</b> listing information only</div>
+      ${m.coverage ? `<div class="card card-b" style="margin-top:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><div class="kicker">Financial coverage</div><div style="margin-top:4px"><b class="num" style="font-size:20px">${m.coverage.verified}</b> companies with complete statements extracted &amp; checked · <b class="num">${m.coverage.partial}</b> with partial figures only · <b class="num">${m.coverage.incomplete}</b> with a newer filing still pending · <b class="num">${m.coverage.filings}</b> with filings but nothing extracted · <b class="num">${m.coverage.listing}</b> listing information only</div>
         <div class="small muted" style="margin-top:2px">${code === "EG" ? "Open any company and click <b>Extract &amp; Update</b>: the desk discovers the issuer's investor-relations source, finds its latest annual and interim statements and extracts them - no configuration needed." : "Statements come from exchange disclosures or SEC filings."}</div></div>
         ${m.recent_discoveries && m.recent_discoveries.length ? `<div class="small"><div class="kicker" style="margin-bottom:4px">Gained financials through discovery</div>${m.recent_discoveries.map(r => `<a href="#/c/${r.id}">${esc(r.name)}</a> <span class="muted">(${r.n} figures, ${fmt.ago(r.at)})</span>`).join("<br>")}</div>` : ""}</div>` : ""}
       <div class="section"><div class="sh"><h2>Principal indices</h2><span class="small muted">latest stored observation · click an index for history and constituents</span></div>
@@ -206,7 +208,7 @@
         <div class="small muted" style="margin-top:8px">${featured.map(i => `<b>${esc(i.short)}</b>: ${esc(i.index_provider)}${i.exchange ? ` · exchange: ${esc(i.exchange.name)}` : ""}`).join(" &nbsp;|&nbsp; ")}</div></div>
       <div class="layout2 section"><div><div class="sh"><h2>Company directory</h2><span class="small muted" id="dircount"></span></div>
         <div class="row wrap" style="margin-bottom:10px"><input id="dirq" type="search" placeholder="Filter by name, ticker or ISIN (English or Arabic)" style="flex:1;min-width:240px;padding:8px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--card);font:inherit">
-        ${m.coverage ? `<div class="seg" id="dircov"><button class="on" data-cov="">All</button><button data-cov="verified" title="At least one figure extracted from a filing with a verified column period and passing its statement checks; not necessarily reviewed by a person">Extracted &amp; checked ${m.coverage.verified}</button><button data-cov="incomplete" title="A newer statement filing was found than the latest period extracted">Newer filing pending ${m.coverage.incomplete}</button><button data-cov="filings">Filings found, nothing extracted ${m.coverage.filings}</button><button data-cov="listing">Listing only ${m.coverage.listing}</button></div>` : ""}
+        ${m.coverage ? `<div class="seg" id="dircov"><button class="on" data-cov="">All</button><button data-cov="verified" title="At least one complete statement (income statement with revenue and profit, or a balance sheet) extracted from a filing with a verified column period and passing its statement checks; not necessarily reviewed by a person">Extracted &amp; checked ${m.coverage.verified}</button><button data-cov="partial" title="Some figures stored, but no complete statement for any period">Partial figures ${m.coverage.partial}</button><button data-cov="incomplete" title="A newer statement filing was found than the latest period extracted">Newer filing pending ${m.coverage.incomplete}</button><button data-cov="filings">Filings found, nothing extracted ${m.coverage.filings}</button><button data-cov="listing">Listing only ${m.coverage.listing}</button></div>` : ""}
         <div class="seg" id="direx">${m.exchanges.length > 1 ? `<button class="on" data-ex="">All</button>` + m.exchanges.map(e => `<button data-ex="${e.code}">${esc(e.short)}</button>`).join("") : ""}</div></div>
         <div class="card" style="max-height:720px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody"></tbody></table></div>
         <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} roster: ${esc(e.roster_source || "not retrieved")} (${e.roster_at ? fmt.when(e.roster_at) : "—"})`).join(" · ")}</span><button class="btn sm ghost" id="dirmore" hidden>Show more</button></div></div>
@@ -340,7 +342,8 @@
         <div class="p">${c.prior != null ? `${esc(c.prior_period)}: ${c.kind === "pct" ? fmt.n(c.prior, 1) + "%" : fmt.big(c.prior)} ${c.change_pct != null ? `<span class="${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct, 1)}</span>` : c.kind === "pct" && c.prior != null ? `<span class="${fmt.cls(c.value - c.prior)}">${fmt.chg(c.value - c.prior, 1)} pp</span>` : ""}` : `<span class="muted">no comparable prior period stored</span>`}</div>
         <div class="s" title="${esc(c.source || "")}">${c.definition ? esc(c.definition) + " · " : ""}${esc(c.source || "")}${c.page ? " · p." + c.page : ""}</div></div>`).join("")}
         ${g === kp.groups[0] && d.market_cap ? `<div class="card kpi"><div class="k">Market capitalisation</div><div class="v">${fmt.big(d.market_cap.value, d.market_cap.currency)}</div><div class="p">at ${fmt.date(q && q.trade_date)} price</div><div class="s">${esc(d.market_cap.method)}</div></div>` : ""}</div>`).join("") :
-      `<div class="empty">No financial figures are stored for this issuer yet. ${d.plan.some(p => p.stage === "figures" && p.provider) ? "Click <b>Extract &amp; Update</b> to read its statements." : "No repeatable statement source is registered for this issuer - see the extraction plan in the run panel."}</div>`;
+      (d.fact_count ? `<div class="empty">${d.fact_count} financial figure${d.fact_count > 1 ? "s are" : " is"} stored, but not the lines key indicators need (revenue and profit for the same period). See <b>Financial coverage</b> below for which statements are complete.</div>` :
+      `<div class="empty">No financial figures are stored for this issuer yet. ${d.plan.some(p => p.stage === "figures" && p.provider) ? "Click <b>Extract &amp; Update</b> to read its statements." : "No repeatable statement source is registered for this issuer - see the extraction plan in the run panel."}</div>`);
     $("#kpis").innerHTML = `<div class="sh"><h2>Key indicators</h2><span class="small muted">${kp.kind === "bank" ? "bank measures" : "operating-company measures"} · click a card to trace its source</span></div>` + kh;
     $$("#kpis [data-fact]").forEach(c => { if (c.dataset.fact) c.onclick = () => traceFact(c.dataset.fact); });
 
@@ -356,7 +359,8 @@
     $("#runs").innerHTML = d.runs.length ? `<table class="tbl"><tbody>${d.runs.map(r => `<tr class="click" data-run="${r.id}"><td><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" ? "warn" : "bad"}">${r.status}</span>${r.scope === "legacy-import" ? '<div class="tiny muted">earlier engine</div>' : ""}</td><td class="small">${esc(r.summary_text || "in progress…")}</td><td class="n tiny muted">${fmt.when(r.started_at)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty small">No runs yet.</div>';
     $$("#runs [data-run]").forEach(tr => tr.onclick = () => { if (!tr.dataset.run.startsWith("legacy")) runView.show(tr.dataset.run); });
     $("#srcs").innerHTML = `<div class="card"><table class="tbl small"><thead><tr><th>Provider</th><th>Kind</th><th>Source</th><th>Retrieved</th></tr></thead><tbody>${d.sources.map(s => `<tr><td><b>${esc(s.provider)}</b></td><td>${esc(s.kind)}</td><td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label || s.url)}</a>` : esc(s.label || "")}</td><td class="muted">${fmt.when(s.retrieved_at)}</td></tr>`).join("")}</tbody></table></div>`;
-    if (params.run) runView.show(params.run);
+    // a finished run re-renders this page (router(true)); re-opening the same run from the link would loop forever
+    if (params.run && runView.id !== params.run && runView.shownFromLink !== params.run) { runView.shownFromLink = params.run; runView.show(params.run); }
     if (params.fact) setTimeout(() => traceFact(params.fact), 300);
     if (params.lines) setTimeout(() => linesView(params.lines), 300);
     if (params.sec) setTimeout(() => { const el = document.getElementById(params.sec); if (el) el.scrollIntoView(); }, 1500);
@@ -425,7 +429,7 @@
   // ------------------------------------------------------------------ financial coverage, reporting sources, original lines
   const STMT = { income: "Income statement", balance: "Balance sheet", cashflow: "Cash flow" };
   const COVTAG = {
-    extracted: ['ok', "✓ extracted"], "extracted-flags": ['ok', "✓ extracted · some lines flagged"], review: ['warn', "awaiting review"], missing: ['', "missing"],
+    extracted: ['ok', "✓ extracted"], "extracted-flags": ['ok', "✓ extracted · some lines flagged"], review: ['warn', "awaiting review"], partial: ['warn', "◐ partial - core lines missing"], missing: ['', "missing"],
   };
   async function coverageView(id) {
     const c = await api(`/company/${id}/coverage`);
@@ -441,7 +445,7 @@
             return `<td><span class="tag ${cls}">${txt}</span>${s.ocr ? ' <span class="tag">OCR</span>' : ""}${s.page ? `<div class="tiny muted">page ${s.page}${s.flagged ? ` · ${s.flagged} values flagged` : ""}</div>` : ""}${s.metrics.length ? `<div class="tiny muted">${s.metrics.slice(0, 5).join(", ")}</div>` : ""}</td>`; }).join("")}
           <td class="small">${f ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.title || f.form || "document")}</a>
             <div class="tiny muted">${f.consolidated === 1 ? "consolidated" : f.consolidated === 0 ? "standalone" : ""}${f.audit ? " · " + esc(f.audit) : ""}${f.language === "ar" ? " · Arabic" : ""}${f.published_at ? " · published " + esc(String(f.published_at).slice(0, 10)) : " · publication date not stated"} · first seen ${fmt.ago(f.first_seen)}</div>
-            <div class="row wrap" style="gap:6px;margin-top:4px">${f.local_path ? `<a class="btn sm ghost" href="/api/filing/${f.id}/pdf" target="_blank" rel="noopener">Saved PDF</a>` : ""}${f.extract_status && f.extract_status !== "not attempted" ? `<a class="btn sm ghost" href="#" data-lines="${f.id}">Extracted lines</a>` : ""}${f.extract_status !== "extracted" ? `<button class="btn sm" data-retry="${f.id}">${f.extract_status === "not attempted" ? "Extract" : "Retry extraction"}</button>` : ""}<span class="tag ${f.extract_status === "extracted" ? "ok" : f.extract_status === "partial" ? "teal" : f.extract_status === "needs review" || f.extract_status === "failed" ? "warn" : ""}">${esc(f.extract_status || "")}</span></div>
+            <div class="row wrap" style="gap:6px;margin-top:4px">${f.local_path ? `<a class="btn sm ghost" href="/api/filing/${f.id}/pdf" target="_blank" rel="noopener">Saved PDF</a>` : ""}${f.extract_status && f.extract_status !== "not attempted" ? `<a class="btn sm ghost" href="#" data-lines="${f.id}">Extracted lines</a>` : ""}${f.extract_status !== "extracted" ? `<button class="btn sm" data-retry="${f.id}">${!f.extract_status || f.extract_status === "not attempted" ? "Extract" : "Retry extraction"}</button>` : ""}<span class="tag ${f.extract_status === "extracted" ? "ok" : f.extract_status === "partial" ? "teal" : f.extract_status === "needs review" || f.extract_status === "failed" ? "warn" : ""}">${esc(f.extract_status || "")}</span></div>
             ${note && note.identity ? `<div class="tiny muted">identity: ${esc(String(note.identity).slice(0, 120))}</div>` : ""}${p.other_documents ? `<div class="tiny muted">+${p.other_documents} other document(s) for this period</div>` : ""}` : '<span class="na">no document located</span>'}</td></tr>`;
       }).join("")}</tbody></table></div>
       <div class="small muted" style="margin-top:6px">“Extracted” = values in columns whose heading (year, period end, period length) was verified; values that failed a statement relationship or OCR values no relationship could confirm stay “awaiting review” and never feed the KPIs. A statement that could not be read is shown as missing - never as zero.</div>`;
@@ -492,18 +496,22 @@
     if (!host) return;
     const lf = s.latest_found, le = s.latest_extracted, g = s.gap, fr = s.freshness;
     const per = (pe, m) => pe ? (m === 12 ? `FY${pe.slice(0, 4)}` : `${m ? m + "M" : "period"} to ${fmt.date(pe)}`) : "—";
-    const stTags = (o) => o ? Object.entries(o).map(([k, v]) => `<span class="tag ${v === "extracted" ? "ok" : v === "disputed" ? "warn" : "bad"}">${v === "extracted" ? "✓" : v === "disputed" ? "?" : "✗"} ${STL[k]}</span>`).join(" ") : "";
+    const stTags = (o) => o ? Object.entries(o).map(([k, v]) => `<span class="tag ${v === "extracted" ? "ok" : v === "partial" || v === "disputed" ? "warn" : "bad"}" title="${v === "partial" ? "some lines stored, not enough for a complete statement" : v}">${v === "extracted" ? "✓" : v === "partial" ? "◐" : v === "disputed" ? "?" : "✗"} ${STL[k]}${v === "partial" ? " (partial)" : ""}</span>`).join(" ") : "";
     const cell = (t, main, sub, tag) => `<div><div class="t"><span>${t}</span>${tag || ""}</div><div class="v">${main}</div><div class="tiny muted">${sub}</div></div>`;
+    const STATE = { current: "ok", aging: "warn", stale: "bad", "no data": "bad" };
+    const stTag = (f) => `<span class="tag ${STATE[f.state] || ""}">${esc(f.state)}</span>${f.last_check_failed ? ' <span class="tag bad" title="' + esc(f.error || f.result || "") + '">last check failed</span>' : ""}`;
+    const checks = (f) => [f.last_attempt ? `last checked ${fmt.ago(f.last_attempt)}${f.result ? " (" + esc(f.result) + ")" : ""}` : "never checked",
+                           f.last_success && f.last_success !== f.last_attempt ? `last successful ${fmt.ago(f.last_success)}` : ""].filter(Boolean).join(" · ");
     host.innerHTML = `
       ${g ? `<div class="note" style="margin:14px 0 0"><b>Newer filing not fully extracted:</b> ${per(g.period_end, g.months)} statements were found ${g.filings[0] && g.filings[0].published_at ? "(published " + esc(String(g.filings[0].published_at).slice(0, 10)) + ")" : g.filings[0] ? "(first seen " + fmt.ago(g.filings[0].first_seen) + ")" : ""} - ${stTags(g.statements)}.
         <span class="row wrap" style="gap:6px;margin-top:6px;display:inline-flex">${g.filings.map(f => `<button class="btn sm" data-retry="${f.id}">Retry extraction · ${esc((f.title || "").replace(/^Q\d \d{4} - /, ""))}</button>`).join("")}</span></div>` : ""}
       <div class="fresh" style="grid-template-columns:repeat(4,1fr)">
-        ${cell("Prices", fr.prices.observed ? "observed " + esc(fmt.when(fr.prices.observed)) : "no quote stored", fr.prices.checked ? `checked ${fmt.ago(fr.prices.checked)} · ${esc(fr.prices.result || "")}` : "never checked", freshTag(fr.prices.observed, 4))}
-        ${cell("Financials", le.period_end ? `latest extracted: <b>${per(le.period_end, 12 === 12 && le.period_end.slice(5) === "12-31" ? 12 : null)}</b> ${stTags(le.statements)}` : "no statements extracted",
-               `${lf ? `latest found: ${per(lf.period_end, lf.months)}${lf.published_at ? ", published " + esc(String(lf.published_at).slice(0, 10)) : ", publication date not stated"}` : "no filing found"} · ${s.facts} figures${s.disputed ? `, ${s.disputed} disputed` : ""}${s.reviewed ? `, ${s.reviewed} reviewed by a person` : ""}`,
-               freshTag(fr.financials.checked, 45))}
-        ${cell("Ownership", fr.ownership.named_holders ? `${fr.ownership.named_holders} named holders` : fr.ownership.items ? "aggregate splits only (no named holders)" : "not researched", fr.ownership.checked ? "checked " + fmt.ago(fr.ownership.checked) : "never checked", freshTag(fr.ownership.checked, 90))}
-        ${cell("Leadership", fr.leadership.people ? `${fr.leadership.people} people on record` : "none on record", fr.leadership.checked ? "confirmed " + fmt.ago(fr.leadership.checked) : "never checked", freshTag(fr.leadership.checked, 90))}
+        ${cell("Prices", fr.prices.data_date ? "observed " + esc(fmt.when(fr.prices.data_date)) : "no quote stored", checks(fr.prices), stTag(fr.prices))}
+        ${cell("Financials", le.period_end ? `latest complete: <b>${per(le.period_end, le.period_end.slice(5) === "12-31" ? 12 : null)}</b> ${stTags(le.statements)}` : `no complete statement extracted${s.facts ? ` (${s.facts} figure${s.facts > 1 ? "s" : ""} stored)` : ""}`,
+               `${s.latest_partial ? `partial: ${per(s.latest_partial.period_end)} ${stTags(s.latest_partial.statements)} · ` : ""}${lf ? `latest found: ${per(lf.period_end, lf.months)}${lf.published_at ? ", published " + esc(String(lf.published_at).slice(0, 10)) : ", publication date not stated"}` : "no filing found"} · ${s.facts} figures${s.disputed ? `, ${s.disputed} disputed` : ""}${s.reviewed ? `, ${s.reviewed} reviewed by a person` : ""} · ${checks(fr.financials)}`,
+               stTag(fr.financials))}
+        ${cell("Ownership", fr.ownership.named_holders ? `${fr.ownership.named_holders} named holders` : fr.ownership.items ? "aggregate splits only (no named holders)" : "no ownership data found", checks(fr.ownership), stTag(fr.ownership))}
+        ${cell("Leadership", fr.leadership.people ? `${fr.leadership.people} people on record` : "none on record", fr.leadership.data_date ? `last confirmed ${fmt.ago(fr.leadership.data_date)}` : checks(fr.leadership), stTag(fr.leadership))}
       </div>`;
     $$("[data-retry]", host).forEach(b => b.onclick = () => retryFiling(b.dataset.retry));
     const al = s.aliases.find(a => a.kind === "legal") || s.aliases[0];
@@ -649,6 +657,36 @@
     } catch (e) { console.error(e); view.innerHTML = `<div class="note bad">Could not load this page: ${esc(e.message)}</div>`; }
   }
   window.addEventListener("hashchange", () => router());
-  cmp.paint(); router(); ticker(); activity.poll();
+
+  // ------------------------------------------------------------------ about this installation
+  const PAGE_BUILD = document.body.dataset.build || "unknown";
+  async function aboutView() {
+    const a = await api("/about");
+    const row = (k, v, mono) => `<dt>${k}</dt><dd${mono ? ' class="num" style="word-break:break-all"' : ""}>${v}</dd>`;
+    drawer.open(`<div class="kicker">About this installation</div><h3>${esc(a.app)}</h3><div class="small muted">read from the running server just now</div>`,
+      `<dl class="kv">
+        ${row("Version", `${esc(a.version)} · build <b>${esc(a.build)}</b> · extractor v${esc(a.extractor_version)}`)}
+        ${row("This page", PAGE_BUILD === a.build ? `<span class="tag ok">current</span> build ${esc(PAGE_BUILD)}` : `<span class="tag bad">outdated</span> page build ${esc(PAGE_BUILD)} - <a href="#" onclick="location.reload();return false">reload</a>`)}
+        ${row("Server started", `${esc(fmt.when(a.started_at))} <span class="muted">(${fmt.ago(a.started_at)})</span>`)}
+        ${row("Project folder", esc(a.project_dir), true)}
+        ${row("Database", esc(a.database) + (a.database_overridden ? ' <span class="tag warn">set by ERP_DB</span>' : ""), true)}
+        ${row("Web files", esc(a.web_dir), true)}
+        ${row("Process", `PID ${esc(a.pid)} · port ${esc(a.port)}`)}
+        ${row("Python", esc(a.python), true)}
+      </dl>`);
+  }
+  $("#aboutlink").onclick = (e) => { e.preventDefault(); aboutView(); };
+  async function buildCheck() {
+    try {
+      const a = await api("/about");
+      $("#foot-build").textContent = `build ${a.build} · ${a.database}`;
+      if (a.build !== PAGE_BUILD && !$("#stalebar")) {
+        document.body.insertAdjacentHTML("afterbegin", `<div id="stalebar" class="note bad" style="margin:0;border-radius:0;text-align:center">This tab is running an older version of the app (build ${esc(PAGE_BUILD)}; server has ${esc(a.build)}). <a href="#" onclick="location.reload();return false"><b>Reload</b></a></div>`);
+      }
+    } catch (e) { /* server stopped - the run/ticker panels already report that */ }
+  }
+  cmp.paint(); router(); ticker(); activity.poll(); buildCheck();
+  if (/[?&]about=1/.test(location.hash)) aboutView();
   setInterval(ticker, 60000);
+  setInterval(buildCheck, 60000);
 })();

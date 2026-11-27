@@ -1,11 +1,106 @@
 {
   "_note": "Trusted sites the 'Research' stage may search. type wp-search = the site's public WordPress search API (returns real article URLs, which are then opened); google-news-rss = headline discovery only (links are not opened, figures are never taken from it). Add a source here to extend research without code changes.",
   "sources": [
-    {"id": "alborsa", "name": "Al Borsa News (Arabic business daily)", "type": "wp-search", "base": "https://www.alborsaanews.com/wp-json/wp/v2/posts", "lang": "ar", "markets": ["EG"], "trust": "press"},
-    {"id": "amwal", "name": "Amwal Al Ghad (Arabic business news)", "type": "wp-search", "base": "https://amwalalghad.com/wp-json/wp/v2/posts", "lang": "ar", "markets": ["EG"], "trust": "press"},
-    {"id": "enterprise", "name": "Enterprise (Egypt)", "type": "wp-search", "base": "https://enterpriseam.com/egypt/wp-json/wp/v2/posts", "lang": "en", "markets": ["EG"], "trust": "press"},
-    {"id": "dne", "name": "Daily News Egypt", "type": "wp-search", "base": "https://www.dailynewsegypt.com/wp-json/wp/v2/posts", "lang": "en", "markets": ["EG"], "trust": "press"},
-    {"id": "gnews-en", "name": "Google News search (headline discovery)", "type": "google-news-rss", "hl": "en-US", "gl": "US", "ceid": "US:en", "lang": "en", "markets": ["EG", "SA", "AE", "US"], "trust": "discovery"},
-    {"id": "gnews-ar", "name": "Google News search, Arabic (headline discovery)", "type": "google-news-rss", "hl": "ar", "gl": "EG", "ceid": "EG:ar", "lang": "ar", "markets": ["EG", "SA", "AE"], "trust": "discovery"}
+    {
+      "id": "alborsa",
+      "name": "Al Borsa News (Arabic business daily)",
+      "type": "wp-search",
+      "base": "https://www.alborsaanews.com/wp-json/wp/v2/posts",
+      "lang": "ar",
+      "markets": [
+        "EG"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "amwal",
+      "name": "Amwal Al Ghad (Arabic business news)",
+      "type": "wp-search",
+      "base": "https://amwalalghad.com/wp-json/wp/v2/posts",
+      "lang": "ar",
+      "markets": [
+        "EG"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "enterprise",
+      "name": "Enterprise (Egypt)",
+      "type": "wp-search",
+      "base": "https://enterpriseam.com/egypt/wp-json/wp/v2/posts",
+      "lang": "en",
+      "markets": [
+        "EG"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "dne",
+      "name": "Daily News Egypt",
+      "type": "wp-search",
+      "base": "https://www.dailynewsegypt.com/wp-json/wp/v2/posts",
+      "lang": "en",
+      "markets": [
+        "EG"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "arabianbusiness",
+      "name": "Arabian Business",
+      "type": "wp-search",
+      "base": "https://www.arabianbusiness.com/wp-json/wp/v2/posts",
+      "lang": "en",
+      "markets": [
+        "EG",
+        "AE",
+        "SA"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "cbnme",
+      "name": "Construction Business News Middle East",
+      "type": "wp-search",
+      "base": "https://www.cbnme.com/wp-json/wp/v2/posts",
+      "lang": "en",
+      "markets": [
+        "EG",
+        "AE",
+        "SA"
+      ],
+      "trust": "press"
+    },
+    {
+      "id": "gnews-en",
+      "name": "Google News search (headline discovery)",
+      "type": "google-news-rss",
+      "hl": "en-US",
+      "gl": "US",
+      "ceid": "US:en",
+      "lang": "en",
+      "markets": [
+        "EG",
+        "SA",
+        "AE",
+        "US"
+      ],
+      "trust": "discovery"
+    },
+    {
+      "id": "gnews-ar",
+      "name": "Google News search, Arabic (headline discovery)",
+      "type": "google-news-rss",
+      "hl": "ar",
+      "gl": "EG",
+      "ceid": "EG:ar",
+      "lang": "ar",
+      "markets": [
+        "EG",
+        "SA",
+        "AE"
+      ],
+      "trust": "discovery"
+    }
   ]
 }

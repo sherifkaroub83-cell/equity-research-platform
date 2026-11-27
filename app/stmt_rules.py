@@ -7,7 +7,7 @@ import re
 
 from .textnorm import ar_norm
 
-EXTRACTOR_VERSION = 4   # 4: OCR values need an identity or another document (pass agreement alone no longer accepted); 1: first discovery release; 2: period-length fixes; 3: identities, OCR ensemble, Arabic, CFO after tax, capex parts
+EXTRACTOR_VERSION = 6   # 6: a wide period heading over a single column is that column's own heading; "December 2025" no longer read as 20 December; 5: units such as "$ millions" / "USD '000", decimal amounts below 100 kept (not taken for note numbers), tolerance follows printed precision, units inherited across a document; 4: OCR values need an identity or another document (pass agreement alone no longer accepted); 1: first discovery release; 2: period-length fixes; 3: identities, OCR ensemble, Arabic, CFO after tax, capex parts
 
 A = r"(إجمالي|اجمالي|مجموع|جملة)"
 MAP_SRC = {
@@ -115,8 +115,21 @@ def _get(st, k, m):
     return next(((i, r["vals"][k][0]) for i, r in enumerate(st["rows"]) if r.get("metric") == m and k in r["vals"]), None)
 
 
-def _near(a, b, base):
-    return abs(a - b) <= 3 + abs(base) * 1e-9   # printed statements add up exactly (allow rounding of a few units)
+def _near(a, b, base, unit=1):
+    # printed statements add up exactly: allow rounding of a few units of the last printed digit
+    # (3 for whole pounds, 0.3 for '$ millions' printed with one decimal)
+    return abs(a - b) <= 3 * unit + abs(base) * 1e-9
+
+
+def _decimals(st, k):
+    """Decimal places printed in column k (0 for '1,234,567', 1 for '4,782.2'); OCR may drop a trailing '.0', so the maximum is used."""
+    d = 0
+    for r in st["rows"]:
+        if k in r["vals"] and r.get("metric") != "eps":
+            m = re.search(r"\.(\d{1,2})\)?$", r["vals"][k][1].strip())
+            if m and not re.search(r"\d\.\d{3}(\D|$)", r["vals"][k][1]):
+                d = max(d, len(m.group(1)))
+    return d
 
 
 def identities(st, k):
@@ -125,22 +138,25 @@ def identities(st, k):
                                       "equityOwners", "nciBS", "totalLiabEquity", "revenue", "grossProfit", "opProfit", "pbt", "netProfit",
                                       "npOwners", "nci", "cfo", "cfi", "cff", "netChange", "openingCash", "closingCash", "costOfSales")}
     out = []
+    dec = _decimals(st, k)
+    unit = 10 ** -dec
+    f = lambda v: f"{v:,.{dec}f}"
 
     def chk(name, total, parts, absvals=True):
         if total is None or any(p is None for p in parts):
             return
         tv = abs(total[1]) if absvals else total[1]
         sv = sum(abs(p[1]) if absvals else p[1] for p in parts)
-        ok = _near(tv, sv, tv)
-        out.append((name, ok, [total[0]] + [p[0] for p in parts], f"{name}: {tv:,.0f} {'=' if ok else '≠'} {sv:,.0f}"))
+        ok = _near(tv, sv, tv, unit)
+        out.append((name, ok, [total[0]] + [p[0] for p in parts], f"{name}: {f(tv)} {'=' if ok else '≠'} {f(sv)}"))
 
     if st["kind"] == "balance":
         chk("assets = current + non-current", g["assets"], [g["currentAssets"], g["nonCurrentAssets"]])
         chk("liabilities = current + non-current", g["liabilities"], [g["currentLiab"], g["nonCurrentLiab"]])
         chk("total equity and liabilities = liabilities + equity", g["totalLiabEquity"], [g["liabilities"], g["equity"]])
         if g["assets"] and g["totalLiabEquity"]:
-            ok = _near(abs(g["assets"][1]), abs(g["totalLiabEquity"][1]), g["assets"][1])
-            out.append(("assets = equity and liabilities", ok, [g["assets"][0], g["totalLiabEquity"][0]], f"assets {g['assets'][1]:,.0f} {'=' if ok else '≠'} equity and liabilities {g['totalLiabEquity'][1]:,.0f}"))
+            ok = _near(abs(g["assets"][1]), abs(g["totalLiabEquity"][1]), g["assets"][1], unit)
+            out.append(("assets = equity and liabilities", ok, [g["assets"][0], g["totalLiabEquity"][0]], f"assets {f(g['assets'][1])} {'=' if ok else '≠'} equity and liabilities {f(g['totalLiabEquity'][1])}"))
         chk("equity = owners' equity + non-controlling", g["equity"], [g["equityOwners"], g["nciBS"]])
         if g["liabilities"] is None:
             chk("equity and liabilities = current + non-current liabilities + equity", g["totalLiabEquity"], [g["currentLiab"], g["nonCurrentLiab"], g["equity"]])
@@ -157,9 +173,9 @@ def identities(st, k):
                 t = g[top][1]
                 signed = t + sum(v for _, v in between)
                 deduct = abs(t) - sum(abs(v) for _, v in between)
-                ok = _near(signed, g[sub][1], t) or _near(deduct, abs(g[sub][1]), t)
+                ok = _near(signed, g[sub][1], t, unit) or _near(deduct, abs(g[sub][1]), t, unit)
                 out.append((f"{sub} from {top}", ok, [g[top][0], g[sub][0]] + [i for i, _ in between],
-                            f"{sub} {g[sub][1]:,.0f} {'=' if ok else '≠'} {top} {t:,.0f} and {len(between)} line(s) between"))
+                            f"{sub} {f(g[sub][1])} {'=' if ok else '≠'} {top} {f(t)} and {len(between)} line(s) between"))
         if g["netProfit"] and g["npOwners"] and g["nci"]:
             chk("net profit = owners + non-controlling", g["netProfit"], [g["npOwners"], g["nci"]], absvals=False)
     elif st["kind"] == "cashflow":
@@ -168,9 +184,9 @@ def identities(st, k):
             rows = st["rows"]
             fx = [(i, rows[i]["vals"][k][0]) for i in range(g["netChange"][0] + 1, g["closingCash"][0]) if k in rows[i]["vals"] and i != g["openingCash"][0]]
             calc = g["openingCash"][1] + g["netChange"][1] + sum(v for _, v in fx)
-            ok = _near(calc, g["closingCash"][1], g["closingCash"][1])
+            ok = _near(calc, g["closingCash"][1], g["closingCash"][1], unit)
             out.append(("closing cash = opening + change", ok, [g["openingCash"][0], g["netChange"][0], g["closingCash"][0]] + [i for i, _ in fx],
-                        f"closing cash {g['closingCash'][1]:,.0f} {'=' if ok else '≠'} opening + change {calc:,.0f}"))
+                        f"closing cash {f(g['closingCash'][1])} {'=' if ok else '≠'} opening + change {f(calc)}"))
     return out
 
 

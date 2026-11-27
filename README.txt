@@ -78,3 +78,27 @@ RESEARCH, ARABIC FILINGS, RETRY (27 Nov 2026, second session)
   trace drawer (Mark reviewed / Reject).
   Diagnose one filing: python -m app.diagnose <filing_id> [income|balance|cashflow]
   Evidence: evidence\2026-11-27b\ (see INDEX.txt; re-capture: python evidence\capture_b.py)
+
+WHICH COPY AM I LOOKING AT?
+  Footer -> "About this installation" shows the build id, server start time, project folder and the
+  absolute database path, read from the running server. The footer also shows build + database.
+  If a browser tab is older than the running code, a red bar asks you to reload.
+  START.cmd works from any folder: it uses its own location, ignores an inherited ERP_DB, and if port
+  8765 holds an older copy of THIS app it restarts it; if another program holds the port it says so
+  and stops nothing.
+
+IDENTITY, REGISTERED SOURCES AND STATUS (27 Nov 2026, Orascom fix)
+  Ticker resolution no longer depends on one provider page. Order of evidence: the issuer's own pages that print
+  the listing's ISIN with its ticker/currency (app\identity.py), then provider candidates (symbol search, exchange
+  list, distinctive-word search) each verified by the ISIN on the provider's company page, or by exact full name +
+  exchange + trading currency on its quote page. Mappings and their evidence are stored in listing.resolution;
+  other listings the issuer reports (e.g. Orascom on ADX) are stored as secondary listings.
+  Issuers with a registered IR page (config\issuer-sources.json) now also go through the current statement
+  extractor ("Extract statements" step); the older engine only locates documents.
+  Statements in "$ millions", "USD '000", "AED million" etc. are read with their units (extractor v6).
+  A provider price series that is flat or contradicts the verified quote is rejected and not stored.
+  Status: a statement counts as extracted only with its core lines (otherwise "partial"); freshness labels come
+  from the data's own date and show last check / last success separately; "no data" is never shown as current.
+  Tests: python -m unittest discover -s tests -v
+  Evidence: evidence\2026-11-27d\DIAGNOSIS.md
+

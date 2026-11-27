@@ -119,6 +119,13 @@ def merge_legacy_doc(con, doc, source_id=None, run_changes=None, seen_at=None):
                 if run_changes is not None:
                     run_changes.append(("figure", label, "unchanged", cur["value"], val, x.get("ref")))
             continue
+        # a value the current extractor retracted (e.g. the older engine took 'equity attributable to owners' for total
+        # equity) is not re-imported from the older engine's saved output on every run
+        if con.execute("""SELECT 1 FROM fact_correction WHERE issuer_id=? AND metric=? AND period_end=? AND action='retracted'
+                          AND ABS(old_value - ?) <= MAX(1, ABS(?) * 1e-9)""", (iid, x["metric"], x["periodEnd"], val, val)).fetchone():
+            if run_changes is not None:
+                run_changes.append(("figure", label, "rejected", None, val, "retracted earlier by the current extractor - not re-imported from the older engine"))
+            continue
         con.execute(
             """INSERT INTO fin_fact(issuer_id,metric,label,period_start,period_end,duration,months,fiscal_year,fiscal_period,value,currency,scale_reported,basis,
                filing_id,doc_key,source_id,source_url,page,table_ref,method,ocr,comparative,published_at,extracted_at,first_seen,last_confirmed,note)

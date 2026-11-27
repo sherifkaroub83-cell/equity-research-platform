@@ -231,7 +231,7 @@ def persist(iss, filing, d, res, run):
                                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(filing_id,statement,page,row_no,col_no) DO UPDATE SET
                                        value=excluded.value, status=excluded.status, note=excluded.note, metric=excluded.metric, label=excluded.label""",
                                     (iid, filing["id"], kind, st["page"], ri, r["label"], r.get("metric"), k, c["heading"][:200], c["period_end"], c["months"],
-                                     _dur(kind, c["months"]) if c["period_end"] else None, v * st["scale"], raw, st["scale"], st["currency"] or "EGP", int(st["ocr"]), status, note, t))
+                                     _dur(kind, c["months"]) if c["period_end"] else None, v * st["scale"], raw, st["scale"], st["currency"] or iss.get("reporting_currency") or "EGP", int(st["ocr"]), status, note, t))
                         m = r.get("metric")
                         if not m or m in ("eps", "cfoBeforeTax", "taxPaid", "netChange", "openingCash", "closingCash") or not c["period_end"]:
                             continue
@@ -341,7 +341,7 @@ def _upsert_fact(con, run, iss, filing, d, key, val, kind, c, st, r, ref, method
                    filing_id,doc_key,source_id,source_url,page,table_ref,method,ocr,comparative,published_at,extracted_at,first_seen,last_confirmed,note,value_kind,extractor_version)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (iid, m, f"{LABEL.get(m, m)} (as printed: {r['label'][:60]})", None, pe, dur, c["months"], int(pe[:4]),
-                 "FY" if dur == "FY" else f"{c['months']}M" if c["months"] else None, val, st["currency"] or "EGP", st["scale"], basis,
+                 "FY" if dur == "FY" else f"{c['months']}M" if c["months"] else None, val, st["currency"] or iss.get("reporting_currency") or "EGP", st["scale"], basis,
                  filing["id"], filing["url"], None, filing["url"], st["page"], ref, method, int(st["ocr"]), comparative, filing.get("published_at"), t, t, t,
                  None, value_kind, EXTRACTOR_VERSION))
     if run:
@@ -406,6 +406,81 @@ def finish_filing(iss, filing, d, res, h, path, size, run, lastmod=None):
     if corrected:
         part += f"; {corrected} earlier figure(s) corrected or retracted"
     return status, part, (added, unchanged, flagged, corrected)
+
+
+def extract_docs(run, iss, annual, interim, seq_figures, out):
+    """Download (or reuse) and extract the best annual and interim statements with the current extractor.
+    Shared by automatic discovery and by registered investor-relations sources. Returns (status, detail, totals)."""
+    iid = iss["id"]
+    run.begin(seq_figures)
+    run.current_seq = seq_figures
+    total_added = total_unchanged = total_flagged = total_corrected = 0
+    ocr_new = ocr_skipped = 0
+    msgs = []
+    # saved documents processed by an older extractor and left incomplete are re-read first (no download, cached OCR)
+    for f in db.rows("""SELECT * FROM filing WHERE issuer_id=? AND local_path IS NOT NULL AND extract_status IN ('partial','needs review','failed')
+                        AND COALESCE(extractor_version,1) < ?""", (iid, EXTRACTOR_VERSION)):
+        d = {"period_end": f["period_end"], "months": f["months"], "consolidated": None if f["consolidated"] is None else bool(f["consolidated"]), "url": f["url"]}
+        lab = "annual" if f["months"] == 12 else "interim"
+        _, h, res = process_saved(run, iss, f, d, lambda m: run.detail(seq_figures, f"re-extracting {f['title']}: {m}"))
+        ocr_new += res["ocr_new"]
+        ocr_skipped += res["ocr_cached"]
+        status, part, (a_, u_, fl_, c_) = finish_filing(iss, f, d, res, h, os.path.join(ROOT, f["local_path"]), f["size"], run)
+        total_added, total_unchanged, total_flagged, total_corrected = total_added + a_, total_unchanged + u_, total_flagged + fl_, total_corrected + c_
+        msgs.append(f"re-extracted {lab} {f['period_end']} with extractor v{EXTRACTOR_VERSION} (was v{f['extractor_version'] or 1}, {f['extract_status']}): {part}")
+    for lab, cands in (("annual", annual), ("interim", interim)):
+        done = False
+        for d in [c for c in cands if c["kind"] in ("statements", "annual-report")][:5]:
+            filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
+            if filing and filing["local_path"] and (filing["extractor_version"] or 1) >= EXTRACTOR_VERSION and filing["extract_status"] in ("needs review", "failed") \
+                    and any(m.startswith("re-extracted") and d["period_end"] in m for m in msgs):
+                continue  # just re-read above
+            run.detail(seq_figures, f"{lab}: downloading {d['url'].split('/')[-1][:70]}")
+            try:
+                path, h, size, lastmod = download(iid, d)
+            except net.FetchError as e:
+                msgs.append(f"{lab} document could not be downloaded ({e})")
+                continue
+            if not filing:
+                upsert_filings(iid, [d], run.id)
+                filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
+            same = filing["doc_hash"] == h and (filing["extractor_version"] or 1) >= EXTRACTOR_VERSION
+            if same and filing["extract_status"] == "failed" and not db.scalar("SELECT COUNT(*) FROM fin_fact WHERE filing_id=?", (filing["id"],)):
+                msgs.append(f"{lab} {d['period_end']}: unchanged document already processed by extractor v{EXTRACTOR_VERSION} ('{filing['extract_status']}') - not re-read; trying the next document")
+                continue
+            if same and filing["extract_status"] in ("extracted", "partial"):
+                n_ocr = db.scalar("SELECT COUNT(*) FROM ocr_cache WHERE doc_hash LIKE ?", (h + "%",))
+                ocr_skipped += n_ocr
+                cnt = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE filing_id=?", (filing["id"],))
+                total_unchanged += cnt
+                msgs.append(f"{lab} {d['period_end']}: document unchanged and already processed by extractor v{EXTRACTOR_VERSION} - {cnt} saved figures kept, extraction and OCR skipped")
+                out["extracted"].append(f"{lab} {d['period_end']}")
+                done = True
+                break
+            run.detail(seq_figures, f"{lab} {d['period_end']}: reading {os.path.basename(path)} ({size / 1e6:.1f} MB)")
+            filing = db.row("SELECT * FROM filing WHERE id=?", (filing["id"],))
+            filing["local_path"] = os.path.relpath(path, ROOT)
+            _, h, res = process_saved(run, iss, filing, d, lambda m: run.detail(seq_figures, f"{lab} {d['period_end']}: {m}"))
+            ocr_new += res["ocr_new"]
+            ocr_skipped += res["ocr_cached"]
+            status, part, (a_, u_, fl_, c_) = finish_filing(iss, filing, d, res, h, path, size, run, lastmod)
+            total_added, total_unchanged, total_flagged, total_corrected = total_added + a_, total_unchanged + u_, total_flagged + fl_, total_corrected + c_
+            msgs.append(f"{lab} {d['period_end']}" + (" [Arabic]" if filing.get("language") == "ar" else "") + f": {part}")
+            if status in ("needs review", "failed"):
+                out["review"].append(f"{lab} {d['period_end']}")
+                continue
+            out["extracted"].append(f"{lab} {d['period_end']}")
+            done = True
+            break
+        if not done and not any(m.startswith(lab) for m in msgs):
+            msgs.append(f"no {lab} financial statements available to extract")
+    out["msgs"] = list(dict.fromkeys(msgs))
+    out["ocr_new"], out["ocr_skipped"] = ocr_new, ocr_skipped
+    run.outcome["figures"] = {"added": total_added, "changed": total_corrected, "unchanged": total_unchanged}
+    detail = "; ".join(dict.fromkeys(msgs)) + f". {total_added} figures saved, {total_corrected} corrected or retracted, {total_unchanged} unchanged, {total_flagged} values awaiting review; OCR pages read {ocr_new}, reused/skipped {ocr_skipped}."
+    st = "ok" if total_added or total_corrected else "unchanged" if total_unchanged else "failed"
+    run.end(seq_figures, st, detail, {"added": total_added, "changed": total_corrected, "unchanged": total_unchanged, "flagged": total_flagged, "ocr_new": ocr_new, "ocr_skipped": ocr_skipped})
+    return st, detail, (total_added, total_corrected, total_unchanged)
 
 
 def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures):
@@ -485,77 +560,49 @@ def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures):
         run.change("filing", f["title"], "added", None, f["period_end"], f["url"])
 
     # ---------------------------------------------------------------- figures
-    run.begin(seq_figures)
-    run.current_seq = seq_figures
-    total_added = total_unchanged = total_flagged = total_corrected = 0
-    ocr_new = ocr_skipped = 0
-    msgs = []
-    # saved documents processed by an older extractor and left incomplete are re-read first (no download, cached OCR)
-    for f in db.rows("""SELECT * FROM filing WHERE issuer_id=? AND local_path IS NOT NULL AND extract_status IN ('partial','needs review','failed')
-                        AND COALESCE(extractor_version,1) < ?""", (iid, EXTRACTOR_VERSION)):
-        d = {"period_end": f["period_end"], "months": f["months"], "consolidated": None if f["consolidated"] is None else bool(f["consolidated"]), "url": f["url"]}
-        lab = "annual" if f["months"] == 12 else "interim"
-        _, h, res = process_saved(run, iss, f, d, lambda m: run.detail(seq_figures, f"re-extracting {f['title']}: {m}"))
-        ocr_new += res["ocr_new"]
-        ocr_skipped += res["ocr_cached"]
-        status, part, (a_, u_, fl_, c_) = finish_filing(iss, f, d, res, h, os.path.join(ROOT, f["local_path"]), f["size"], run)
-        total_added, total_unchanged, total_flagged, total_corrected = total_added + a_, total_unchanged + u_, total_flagged + fl_, total_corrected + c_
-        msgs.append(f"re-extracted {lab} {f['period_end']} with extractor v{EXTRACTOR_VERSION} (was v{f['extractor_version'] or 1}, {f['extract_status']}): {part}")
-    for lab, cands in (("annual", annual), ("interim", interim)):
-        done = False
-        for d in [c for c in cands if c["kind"] in ("statements", "annual-report")][:5]:
-            filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
-            if filing and filing["local_path"] and (filing["extractor_version"] or 1) >= EXTRACTOR_VERSION and filing["extract_status"] in ("needs review", "failed") \
-                    and any(m.startswith("re-extracted") and d["period_end"] in m for m in msgs):
-                continue  # just re-read above
-            run.detail(seq_figures, f"{lab}: downloading {d['url'].split('/')[-1][:70]}")
-            try:
-                path, h, size, lastmod = download(iid, d)
-            except net.FetchError as e:
-                msgs.append(f"{lab} document could not be downloaded ({e})")
-                continue
-            if not filing:
-                upsert_filings(iid, [d], run.id)
-                filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
-            same = filing["doc_hash"] == h and (filing["extractor_version"] or 1) >= EXTRACTOR_VERSION
-            if same and filing["extract_status"] == "failed" and not db.scalar("SELECT COUNT(*) FROM fin_fact WHERE filing_id=?", (filing["id"],)):
-                msgs.append(f"{lab} {d['period_end']}: unchanged document already processed by extractor v{EXTRACTOR_VERSION} ('{filing['extract_status']}') - not re-read; trying the next document")
-                continue
-            if same and filing["extract_status"] in ("extracted", "partial"):
-                n_ocr = db.scalar("SELECT COUNT(*) FROM ocr_cache WHERE doc_hash LIKE ?", (h + "%",))
-                ocr_skipped += n_ocr
-                cnt = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE filing_id=?", (filing["id"],))
-                total_unchanged += cnt
-                msgs.append(f"{lab} {d['period_end']}: document unchanged and already processed by extractor v{EXTRACTOR_VERSION} - {cnt} saved figures kept, extraction and OCR skipped")
-                out["extracted"].append(f"{lab} {d['period_end']}")
-                done = True
-                break
-            run.detail(seq_figures, f"{lab} {d['period_end']}: reading {os.path.basename(path)} ({size / 1e6:.1f} MB)")
-            filing = db.row("SELECT * FROM filing WHERE id=?", (filing["id"],))
-            filing["local_path"] = os.path.relpath(path, ROOT)
-            _, h, res = process_saved(run, iss, filing, d, lambda m: run.detail(seq_figures, f"{lab} {d['period_end']}: {m}"))
-            ocr_new += res["ocr_new"]
-            ocr_skipped += res["ocr_cached"]
-            status, part, (a_, u_, fl_, c_) = finish_filing(iss, filing, d, res, h, path, size, run, lastmod)
-            total_added, total_unchanged, total_flagged, total_corrected = total_added + a_, total_unchanged + u_, total_flagged + fl_, total_corrected + c_
-            msgs.append(f"{lab} {d['period_end']}" + (" [Arabic]" if filing.get("language") == "ar" else "") + f": {part}")
-            if status in ("needs review", "failed"):
-                out["review"].append(f"{lab} {d['period_end']}")
-                continue
-            out["extracted"].append(f"{lab} {d['period_end']}")
-            done = True
-            break
-        if not done and not any(m.startswith(lab) for m in msgs):
-            msgs.append(f"no {lab} financial statements available to extract")
-    out["msgs"] = list(dict.fromkeys(msgs))
-    out["ocr_new"], out["ocr_skipped"] = ocr_new, ocr_skipped
-    run.outcome["figures"] = {"added": total_added, "changed": total_corrected, "unchanged": total_unchanged}
-    detail = "; ".join(dict.fromkeys(msgs)) + f". {total_added} figures saved, {total_corrected} corrected or retracted, {total_unchanged} unchanged, {total_flagged} values awaiting review; OCR pages read {ocr_new}, reused/skipped {ocr_skipped}."
-    st = "ok" if total_added or total_corrected else "unchanged" if total_unchanged else "failed"
-    run.end(seq_figures, st, detail, {"added": total_added, "changed": total_corrected, "unchanged": total_unchanged, "flagged": total_flagged, "ocr_new": ocr_new, "ocr_skipped": ocr_skipped})
+    st, detail, (total_added, total_corrected, total_unchanged) = extract_docs(run, iss, annual, interim, seq_figures, out)
     used = {d["found_on"] for d in docs.values() if db.scalar("SELECT 1 FROM filing WHERE issuer_id=? AND url=? AND extract_status IN ('extracted','partial')", (iid, d["url"]))}
     discovery.save_sources(iid, crawl, run.id, used)
     fresh(iid, "financials", st != "failed", bool(total_added or total_corrected), "changed" if total_added or total_corrected else "checked, no change" if total_unchanged else "check failed", None if st != "failed" else detail[:300])
+    return out
+
+
+def extract_located(run, iss, seq_figures):
+    """Statements located by a registered investor-relations source (config/issuer-sources.json, read by the older
+    disclosure engine) are extracted with the current extractor too: same column-period verification, statement
+    identities, OCR ensemble, versioning, disputes and retry as discovered documents."""
+    from .extract import fresh
+    iid = iss["id"]
+    out = {"source": "registered", "located": 0, "extracted": [], "review": [], "notes": []}
+    rows = db.rows("""SELECT * FROM filing WHERE issuer_id=? AND provider!='discovery' AND period_end IS NOT NULL AND url IS NOT NULL
+                      AND (lower(url) LIKE '%.pdf%' OR local_path IS NOT NULL)""", (iid,))
+    docs = []
+    con = db.conn()
+    with db.write_lock():
+        for f in rows:
+            c = discovery.classify(f["title"] or "", f["url"])
+            text = f"{f['title'] or ''} {f['form'] or ''}".lower()
+            if c["kind"] not in ("statements", "annual-report") and re.search(r"financial\s+statements|statements?\b", text) and not re.search(r"release|presentation", text):
+                c["kind"] = "statements"
+            c["period_end"] = f["period_end"]            # the registered source's dated listing is authoritative for the period
+            if not c.get("months"):
+                c["months"] = 12 if f["period_end"][5:] == "12-31" and re.search(r"\bfy\b|annual|year", text) else None
+            if c["consolidated"] is None and re.search(r"consolidated|conso\b", text):
+                c["consolidated"] = True
+            c["found_on"] = f["source_page"] or f["url"]
+            docs.append(c)
+            # give the row the attributes the coverage views read (kind, months, basis) without touching extracted rows
+            con.execute("""UPDATE filing SET doc_kind=COALESCE(doc_kind, ?), months=COALESCE(months, ?), consolidated=COALESCE(consolidated, ?)
+                           WHERE id=?""", (c["kind"], c["months"], None if c["consolidated"] is None else int(c["consolidated"]), f["id"]))
+        con.commit()
+    out["located"] = len(docs)
+    if not docs:
+        run.begin(seq_figures)
+        run.end(seq_figures, "skipped", "The registered source listed no dated statement PDFs to extract")
+        return out
+    annual, interim = discovery.pick(docs)
+    st, detail, (added, corrected, unchanged) = extract_docs(run, iss, annual, interim, seq_figures, out)
+    fresh(iid, "financials", st != "failed", bool(added or corrected), "changed" if added or corrected else "checked, no change" if unchanged else "check failed", None if st != "failed" else detail[:300])
     return out
 
 

@@ -22,7 +22,7 @@ MON3 = {k[:3]: v for k, v in MONTHS.items()}
 AR_MONTHS = {"يناير": 1, "فبراير": 2, "مارس": 3, "أبريل": 4, "ابريل": 4, "مايو": 5, "يونيو": 6, "يوليو": 7, "أغسطس": 8, "اغسطس": 8, "سبتمبر": 9, "أكتوبر": 10, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12}
 
 TITLES = [
-    ("income", re.compile(r"statement\s+of\s+(consolidated\s+)?(profit\s+or\s+[lt][o0]ss|profit(?!.*comprehensive)|income(?!\s+and\s+comprehensive)|profit\s+and\s+loss|operations)|income\s+statement|profit\s+or\s+loss\s+statement|قائمة\s+(الدخل|الأرباح\s+أو\s+الخسائر|الأرباح\s+والخسائر)", re.I)),
+    ("income", re.compile(r"statement\s+of\s+(consolidated\s+)?(profit\s+or\s+[lt][o0]ss|profit\b(?!.*comprehensive)|income(?!\s+and\s+comprehensive)|profit\s+and\s+loss|operations)|income\s+statement|profit\s+or\s+loss\s+statement|قائمة\s+(الدخل|الأرباح\s+أو\s+الخسائر|الأرباح\s+والخسائر)", re.I)),
     ("balance", re.compile(r"(statement\s+of\s+)?(consolidated\s+)?financial\s+position|balance\s+sheet|قائمة\s+المركز\s+المالي|الميزانية", re.I)),
     ("cashflow", re.compile(r"statement\s+of\s+(consolidated\s+)?cash\s*flows?|cash\s+flows?\s+statement|قائمة\s+التدفقات\s+النقدية", re.I)),
 ]
@@ -281,10 +281,10 @@ def find_date(text):
 def month_day(text):
     """'ended 30 June' / 'December 31' without a year -> (month, day)."""
     t = text.lower()
-    m = re.search(r"(\d{1,2})\s+(" + "|".join(MONTHS) + r")", t) or None
+    m = re.search(r"(?<!\d)(\d{1,2})\s+(" + "|".join(MONTHS) + r")", t) or None
     if m:
         return MONTHS[m.group(2)], int(m.group(1))
-    m = re.search(r"(" + "|".join(MONTHS) + r")\s+(\d{1,2})", t)
+    m = re.search(r"(" + "|".join(MONTHS) + r")\s+(\d{1,2})(?!\d)", t)   # 'December 2025' has no day
     if m:
         return MONTHS[m.group(1)], int(m.group(2))
     m = re.search(r"(\d{1,2})\s*/\s*(\d{1,2})(?!\s*/\s*\d)", t)
@@ -314,19 +314,36 @@ def months_in(text):
     return None
 
 
+CUR_TOKENS = [("USD", r"us\s*dollars?|\busd\b|us\s*\$|\$|دولار\s+امريكي|دولار"), ("EGP", r"egyptian\s+pounds?|\begp\b|\bl\.?e\.?(?=\s|$|\d|')|جنيه\s+مصري|بالجنيه|جنيه"),
+              ("SAR", r"saudi\s+riyals?|\bsar\b|ريال\s+سعودي"), ("AED", r"uae\s+dirhams?|\baed\b|درهم"), ("EUR", r"\beuros?\b|\beur\b|€"), ("GBP", r"\bgbp\b|£|pounds?\s+sterling")]
+_CUR_ANY = "|".join(f"(?:{rx})" for _, rx in CUR_TOKENS)
+SCALE_WORDS = [(1000, r"thousands?|'000s?|’000s?|\(000\)|000s|\bk\b|بالالف|بالاف|الف"), (1_000_000, r"millions?|\bmn\b|\bmln\b|\bm\b|بالمليون|مليون"), (1_000_000_000, r"billions?|\bbn\b|بالمليار|مليار")]
+
+
 def scale_currency(text):
-    t = text.lower()
+    """Units of a statement page: 'in thousands of Egyptian pounds', '$ millions', 'USD '000', 'AED million', 'بالألف جنيه'.
+    A bare scale word counts only next to a currency or after 'in'/'(' - body text such as 'nine months' never sets the scale."""
+    t = ar_norm(text.lower())
     scale = 1
-    t = ar_norm(t)
-    if re.search(r"in\s+thousands|thousands\s+of|'000|’000|\(000\)|egp\s*000|le\s*000|l\.e\s*000|بالالف|بالاف|الف\s+جنيه", t):
-        scale = 1000
-    elif re.search(r"in\s+millions|millions\s+of|egp\s*(mn|m)\b|بالمليون|مليون\s+جنيه", t):
-        scale = 1_000_000
+    unit_phrase = ""
+    for sc, srx in SCALE_WORDS:
+        m = re.search(rf"(?:{_CUR_ANY})\s*(?:in\s+)?(?:{srx})|(?:{srx})\s*(?:of\s+)?(?:{_CUR_ANY})|\bin\s+(?:{srx})(?![a-z])|\(\s*(?:{srx})\s*\)", t)
+        if m:
+            scale, unit_phrase = sc, m.group(0)
+            break
+    if scale == 1:
+        m = re.search(r"(?:egp|le|l\.e|usd|\$)\s*000", t)
+        if m:
+            scale, unit_phrase = 1000, m.group(0)
     cur = None
-    if re.search(r"egyptian\s+pound|\begp\b|l\.e\.?|\ble\b|جنيه\s+مصري|بالجنيه|جنيه", t):
-        cur = "EGP"
-    if re.search(r"us\s*dollars?|\busd\b|us\$|دولار\s+أمريكي", t):
-        cur = cur or "USD"
+    # the currency named in the unit phrase wins; otherwise EGP before USD (a dollar line item on an EGP statement is common)
+    for code, rx in CUR_TOKENS:
+        if unit_phrase and re.search(rx, unit_phrase):
+            return scale, code
+    for code in ("EGP", "SAR", "AED", "USD", "EUR", "GBP"):
+        if re.search(dict(CUR_TOKENS)[code], t):
+            cur = code
+            break
     return scale, cur
 
 
@@ -401,7 +418,12 @@ def parse_page(page, kind, head, fye=12):
                 wide = (t["x1"] - t["x0"]) > 45 * unit
                 inside = c["lo"] - 4 * unit <= cx <= c["hi"] + 4 * unit
                 spans = wide and t["x0"] - 6 * unit <= c["center"] <= t["x1"] + 6 * unit
-                if inside and not wide:
+                # a wide heading over exactly one column ("The nine months ended September 30, 2026" printed above a single
+                # number column) is that column's own heading, not a group heading shared by several columns
+                single = wide and (inside or spans) and sum(1 for c2 in columns if t["x0"] - 6 * unit <= c2["center"] <= t["x1"] + 6 * unit) == 1 \
+                    and (re.search(r"\b(months?|year|period|ended|ending)\b|اشهر|أشهر|المنتهيه|المنتهية", t["t"], re.I) or find_date(t["t"])) \
+                    and not re.search(r"statement|income|loss|profit|financial\s+position|cash\s+flows?|comprehensive|consolidated|قائمه|قائمة", t["t"], re.I)
+                if (inside and not wide) or single:
                     own.append(t["t"])      # text printed over this column only (year / date / currency)
                 elif inside or spans:
                     span.append(t["t"])     # group headings spanning several columns ("Six months ended 30 June")
@@ -488,7 +510,9 @@ def parse_page(page, kind, head, fye=12):
         if label_toks and sum(1 for w in label_toks if has_ar(w)) > len(label_toks) / 2:
             label_toks = [w for _, w in sorted(zip(label_xs, label_toks), key=lambda z: -z[0])]
         label = " ".join(label_toks).strip(" :-")
-        small_only = vals and all(abs(v[0]) < 100 for v in vals.values()) and not any(DASH.match(v[1]) for v in vals.values())
+        # bare one/two-digit integers in value columns are note numbers or stray labels; '40.3' or '(57.2)' in a
+        # '$ millions' statement are real amounts and must be kept
+        small_only = vals and all(abs(v[0]) < 100 and re.fullmatch(r"\(?\d{1,2}\)?", v[1].strip()) for v in vals.values())
         if not vals or (small_only and kind != "income"):
             if label and not re.search(r"\d{3}", label):
                 pending_label.append(label)
@@ -661,6 +685,16 @@ def extract_document(path, doc_hash, names, log=lambda m: None, max_ocr=18, fye=
                 sts[i] = merged
                 log(f"{kind} page {st['page']}: {merged['passes']} OCR passes merged ({fresh} new)")
     ident = identity_check(ident_pages, names)
+    # a statement page that prints no units (often a scanned page) takes the units the document's other statements state,
+    # but only when those all agree
+    stated = {(st["scale"], st["currency"]) for sts in found.values() for st in sts if st["scale"] != 1 or st["currency"]}
+    if len(stated) == 1:
+        sc, cu = next(iter(stated))
+        for sts in found.values():
+            for st in sts:
+                if st["scale"] == 1 and not st["currency"]:
+                    st["scale"], st["currency"] = sc, cu
+                    st["units_note"] = "units taken from the document's other statements (not printed on this page)"
     return {"pages": n, "text_pages": text_pages_n, "found": found, "ocr_new": ocr_new + ens_new, "ocr_cached": ocr_cached, "identity": ident, "ident_pages": ident_pages}
 
 
