@@ -1,0 +1,584 @@
+"""SQLite storage for the equity research platform.
+
+Design notes
+- issuer = the reporting entity (financial statements, ownership, leadership attach here)
+- listing = a listed security of an issuer on one exchange (prices, quotes, index membership attach here)
+- every material observation points to a source_record (what was fetched, from where, when)
+- natural keys + UNIQUE constraints make repeat extraction runs idempotent
+"""
+import json
+import os
+import sqlite3
+import threading
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.environ.get("ERP_DB") or os.path.join(ROOT, "data", "research.db")
+
+SCHEMA = r"""
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS market (
+  code TEXT PRIMARY KEY,            -- EG, SA, AE, US
+  name TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS exchange (
+  code TEXT PRIMARY KEY,            -- EG-EGX, SA-MAIN, AE-DFM ...
+  market TEXT NOT NULL REFERENCES market(code),
+  name TEXT NOT NULL,
+  short TEXT,
+  mic TEXT,
+  website TEXT
+);
+
+CREATE TABLE IF NOT EXISTS source_record (
+  id INTEGER PRIMARY KEY,
+  provider TEXT NOT NULL,           -- provider id from the registry
+  kind TEXT NOT NULL,               -- quote, history, filing-index, filing-document, profile, roster, membership, index-level, news, legacy-import
+  url TEXT,
+  label TEXT,
+  retrieved_at TEXT NOT NULL,
+  http_status INTEGER,
+  content_hash TEXT,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_source_provider ON source_record(provider, kind);
+
+CREATE TABLE IF NOT EXISTS issuer (
+  id TEXT PRIMARY KEY,              -- e.g. EG-EGS48031C016, SA-7010, US-0000732717
+  market TEXT NOT NULL REFERENCES market(code),
+  name TEXT NOT NULL,
+  legal_name TEXT,
+  name_ar TEXT,
+  sector TEXT,
+  industry TEXT,
+  kind TEXT NOT NULL DEFAULT 'operating',   -- operating | bank | insurer | holding
+  description TEXT,
+  description_source_id INTEGER REFERENCES source_record(id),
+  website TEXT,
+  logo BLOB,
+  logo_mime TEXT,
+  logo_source TEXT,
+  fye_month INTEGER,
+  reporting_currency TEXT,
+  employees INTEGER,
+  founded TEXT,
+  hq TEXT,
+  cik TEXT,
+  profile_checked_at TEXT,
+  profile_changed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_issuer_market ON issuer(market);
+
+CREATE TABLE IF NOT EXISTS listing (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  exchange_code TEXT NOT NULL REFERENCES exchange(code),
+  ticker TEXT,
+  isin TEXT,
+  name TEXT NOT NULL,               -- security name as shown on the exchange roster
+  name_ar TEXT,
+  sec_type TEXT,
+  currency TEXT,
+  status TEXT NOT NULL DEFAULT 'listed',
+  roster_key TEXT UNIQUE,           -- key from the exchange roster import
+  roster_source_id INTEGER REFERENCES source_record(id),
+  symbols TEXT,                     -- JSON {provider: symbol} once resolved
+  resolution TEXT,                  -- JSON: how ticker/ISIN were resolved and verified
+  first_seen TEXT,
+  last_seen TEXT,
+  is_primary INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS ix_listing_issuer ON listing(issuer_id);
+CREATE INDEX IF NOT EXISTS ix_listing_ticker ON listing(exchange_code, ticker);
+CREATE INDEX IF NOT EXISTS ix_listing_isin ON listing(isin);
+
+CREATE TABLE IF NOT EXISTS price_bar (
+  listing_id INTEGER NOT NULL REFERENCES listing(id),
+  d TEXT NOT NULL,                  -- trading date (exchange local)
+  open REAL, high REAL, low REAL,
+  close REAL NOT NULL,
+  adj_close REAL,
+  volume REAL,
+  provider TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  first_seen TEXT NOT NULL,
+  PRIMARY KEY (listing_id, d, provider)
+);
+
+CREATE TABLE IF NOT EXISTS corporate_action (
+  listing_id INTEGER NOT NULL REFERENCES listing(id),
+  d TEXT NOT NULL,
+  kind TEXT NOT NULL,               -- dividend | split
+  value REAL,
+  detail TEXT,
+  provider TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  PRIMARY KEY (listing_id, d, kind, provider)
+);
+
+CREATE TABLE IF NOT EXISTS quote (
+  id INTEGER PRIMARY KEY,
+  listing_id INTEGER NOT NULL REFERENCES listing(id),
+  price REAL NOT NULL,
+  prev_close REAL,
+  change REAL,
+  change_pct REAL,
+  currency TEXT,
+  obs_time TEXT NOT NULL,           -- when the price was observed at the venue (UTC ISO)
+  trade_date TEXT,
+  delay TEXT,                       -- end-of-day | delayed ~15 min | ...
+  market_state TEXT,
+  provider TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  retrieved_at TEXT NOT NULL,
+  accepted INTEGER NOT NULL DEFAULT 1,
+  reject_reason TEXT,
+  UNIQUE (listing_id, provider, obs_time)
+);
+CREATE INDEX IF NOT EXISTS ix_quote_listing ON quote(listing_id, accepted, obs_time);
+
+CREATE TABLE IF NOT EXISTS stock_index (
+  id TEXT PRIMARY KEY,              -- EGX30, EGX70EWI, TASI ...
+  market TEXT NOT NULL REFERENCES market(code),
+  name TEXT NOT NULL,
+  short TEXT NOT NULL,
+  exchange_code TEXT,
+  index_provider TEXT NOT NULL,     -- who calculates the index
+  description TEXT,
+  weighting TEXT,
+  methodology_url TEXT,
+  nominal_constituents INTEGER,
+  currency TEXT,
+  symbols TEXT,                     -- JSON {provider: symbol}
+  sort INTEGER NOT NULL DEFAULT 0,
+  featured INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS index_level (
+  index_id TEXT NOT NULL REFERENCES stock_index(id),
+  d TEXT NOT NULL,
+  open REAL, high REAL, low REAL,
+  close REAL NOT NULL,
+  provider TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  first_seen TEXT NOT NULL,
+  PRIMARY KEY (index_id, d, provider)
+);
+
+CREATE TABLE IF NOT EXISTS index_quote (
+  id INTEGER PRIMARY KEY,
+  index_id TEXT NOT NULL REFERENCES stock_index(id),
+  value REAL NOT NULL,
+  prev_close REAL,
+  change REAL,
+  change_pct REAL,
+  obs_time TEXT NOT NULL,
+  obs_kind TEXT,                    -- close | intraday | price date only
+  provider TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  retrieved_at TEXT NOT NULL,
+  UNIQUE (index_id, provider, obs_time)
+);
+
+-- Dated membership events as published by the index provider (additions / deletions with effective date)
+CREATE TABLE IF NOT EXISTS membership_event (
+  id INTEGER PRIMARY KEY,
+  index_id TEXT NOT NULL REFERENCES stock_index(id),
+  effective_date TEXT NOT NULL,
+  announced_date TEXT,
+  action TEXT NOT NULL CHECK (action IN ('add','remove','member')),
+  name_in_source TEXT NOT NULL,
+  listing_id INTEGER REFERENCES listing(id),
+  match_method TEXT,
+  weight REAL,
+  source_id INTEGER REFERENCES source_record(id),
+  document_url TEXT,
+  document_label TEXT,
+  note TEXT,
+  UNIQUE (index_id, effective_date, action, name_in_source)
+);
+
+CREATE TABLE IF NOT EXISTS filing (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  ext_id TEXT,                      -- accession number / provider document id
+  provider TEXT NOT NULL,
+  form TEXT,
+  title TEXT,
+  fiscal_year INTEGER,
+  fiscal_period TEXT,
+  period_end TEXT,
+  published_at TEXT,
+  url TEXT NOT NULL,
+  basis TEXT,
+  amends_id INTEGER REFERENCES filing(id),
+  language TEXT,
+  status TEXT,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  source_id INTEGER REFERENCES source_record(id),
+  UNIQUE (issuer_id, url)
+);
+CREATE INDEX IF NOT EXISTS ix_filing_issuer ON filing(issuer_id, period_end);
+
+-- One row per observation of a figure in one document. The same figure seen again in the
+-- same document only refreshes last_confirmed; a different document creates another observation.
+CREATE TABLE IF NOT EXISTS fin_fact (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  metric TEXT NOT NULL,
+  label TEXT,
+  period_start TEXT,
+  period_end TEXT NOT NULL,
+  duration TEXT NOT NULL,           -- FY | Q | YTD | I (instant)
+  months INTEGER,
+  fiscal_year INTEGER,
+  fiscal_period TEXT,
+  value REAL NOT NULL,              -- in full currency units (already multiplied by scale)
+  currency TEXT NOT NULL,
+  scale_reported INTEGER,           -- scale the document used (1, 1000, 1e6)
+  basis TEXT NOT NULL,              -- consolidated / standalone (+ standard)
+  filing_id INTEGER REFERENCES filing(id),
+  doc_key TEXT NOT NULL,            -- filing url or provider table identity (dedupe key part)
+  source_id INTEGER REFERENCES source_record(id),
+  source_url TEXT,
+  page INTEGER,
+  table_ref TEXT,
+  method TEXT,
+  ocr INTEGER NOT NULL DEFAULT 0,
+  comparative INTEGER NOT NULL DEFAULT 0,
+  published_at TEXT,
+  extracted_at TEXT NOT NULL,
+  first_seen TEXT NOT NULL,
+  last_confirmed TEXT NOT NULL,
+  note TEXT,
+  UNIQUE (issuer_id, metric, period_end, duration, basis, doc_key)
+);
+CREATE INDEX IF NOT EXISTS ix_fact_issuer ON fin_fact(issuer_id, metric, period_end);
+
+-- Figures the extractor looked for and could not find (kept distinct from zero)
+CREATE TABLE IF NOT EXISTS fin_missing (
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  metric TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  reason TEXT,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (issuer_id, metric, period_end)
+);
+
+CREATE TABLE IF NOT EXISTS ownership (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  holder TEXT NOT NULL,
+  holder_type TEXT,
+  pct REAL,
+  as_of TEXT,
+  is_controlling INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  source_id INTEGER REFERENCES source_record(id),
+  source_url TEXT,
+  first_seen TEXT NOT NULL,
+  last_confirmed TEXT NOT NULL,
+  UNIQUE (issuer_id, holder, as_of)
+);
+
+CREATE TABLE IF NOT EXISTS person_role (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  person TEXT NOT NULL,
+  role TEXT NOT NULL,               -- Chief Executive Officer, Chairman, ...
+  since TEXT,
+  until TEXT,
+  bio TEXT,
+  bio_source_url TEXT,
+  source_id INTEGER REFERENCES source_record(id),
+  source_url TEXT,
+  source_label TEXT,
+  as_of TEXT,
+  first_seen TEXT NOT NULL,
+  last_confirmed TEXT NOT NULL,
+  current INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (issuer_id, person, role)
+);
+
+CREATE TABLE IF NOT EXISTS extraction_run (
+  id TEXT PRIMARY KEY,
+  issuer_id TEXT REFERENCES issuer(id),
+  scope TEXT NOT NULL,              -- company | market | index | legacy-import
+  status TEXT NOT NULL,             -- queued | running | done | partial | failed
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  summary_text TEXT,
+  summary TEXT                      -- JSON
+);
+CREATE INDEX IF NOT EXISTS ix_run_issuer ON extraction_run(issuer_id, started_at);
+
+CREATE TABLE IF NOT EXISTS run_step (
+  run_id TEXT NOT NULL REFERENCES extraction_run(id),
+  seq INTEGER NOT NULL,
+  stage TEXT NOT NULL,              -- resolve | quote | history | filings | figures | validate | profile | leadership | save
+  provider TEXT,
+  label TEXT NOT NULL,
+  url TEXT,
+  status TEXT NOT NULL,             -- pending | running | ok | unchanged | failed | skipped
+  started_at TEXT,
+  finished_at TEXT,
+  detail TEXT,
+  counts TEXT,                      -- JSON {added, changed, unchanged, conflicts}
+  PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS run_change (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES extraction_run(id),
+  domain TEXT NOT NULL,             -- quote | price | filing | figure | profile | leadership | ownership
+  item TEXT NOT NULL,
+  change TEXT NOT NULL,             -- added | changed | unchanged | conflict | rejected
+  old_value TEXT,
+  new_value TEXT,
+  ref TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_change_run ON run_change(run_id);
+
+-- Freshness per issuer and data domain: last attempt, last success, last change
+CREATE TABLE IF NOT EXISTS freshness (
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  domain TEXT NOT NULL,             -- prices | financials | company
+  last_attempt TEXT,
+  last_success TEXT,
+  last_change TEXT,
+  last_result TEXT,
+  last_error TEXT,
+  PRIMARY KEY (issuer_id, domain)
+);
+
+CREATE TABLE IF NOT EXISTS news_item (
+  id INTEGER PRIMARY KEY,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  feed_id TEXT NOT NULL,
+  publisher TEXT NOT NULL,
+  kind TEXT NOT NULL,               -- news | announcement | regulator
+  market TEXT,
+  issuer_id TEXT,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  published_at TEXT,
+  retrieved_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_news_market ON news_item(market, published_at);
+
+CREATE TABLE IF NOT EXISTS share_count (
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  as_of TEXT NOT NULL,
+  shares REAL NOT NULL,
+  kind TEXT,                        -- outstanding | issued | weighted-average
+  source_label TEXT,
+  source_url TEXT,
+  PRIMARY KEY (issuer_id, as_of, kind)
+);
+
+-- Reporting sources found by discovery (or supplied by the user), with the evidence for the match
+CREATE TABLE IF NOT EXISTS reporting_source (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  url TEXT NOT NULL,
+  kind TEXT NOT NULL,               -- ir-page | external-portal | user | config
+  status TEXT NOT NULL,             -- verified | candidate | needs-review | failed | retired | user
+  evidence TEXT,                    -- JSON
+  docs_found INTEGER,
+  first_seen TEXT NOT NULL,
+  last_checked TEXT,
+  last_verified TEXT,
+  last_error TEXT,
+  discovered_by_run TEXT,
+  UNIQUE (issuer_id, url)
+);
+
+-- Every row read from a primary statement, with its original label, column heading and location
+CREATE TABLE IF NOT EXISTS statement_line (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  filing_id INTEGER NOT NULL REFERENCES filing(id),
+  statement TEXT NOT NULL,          -- income | balance | cashflow
+  page INTEGER NOT NULL,
+  row_no INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  metric TEXT,
+  col_no INTEGER NOT NULL,
+  col_heading TEXT,
+  period_end TEXT,
+  months INTEGER,
+  duration TEXT,
+  value REAL,
+  raw TEXT,
+  scale INTEGER,
+  currency TEXT,
+  ocr INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,             -- accepted | flagged | unverified-column
+  note TEXT,
+  extracted_at TEXT NOT NULL,
+  UNIQUE (filing_id, statement, page, row_no, col_no)
+);
+CREATE INDEX IF NOT EXISTS ix_stline_issuer ON statement_line(issuer_id, period_end);
+
+CREATE TABLE IF NOT EXISTS ocr_cache (
+  doc_hash TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  words TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (doc_hash, page)
+);
+
+CREATE TABLE IF NOT EXISTS fact_correction (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL,
+  filing_id INTEGER,
+  metric TEXT NOT NULL,
+  period_end TEXT,
+  duration TEXT,
+  old_value REAL,
+  new_value REAL,
+  action TEXT NOT NULL,             -- corrected | retracted
+  reason TEXT,
+  extractor_version INTEGER,
+  run_id TEXT,
+  at TEXT NOT NULL
+);
+
+-- Verified alternative names (Arabic / English) with the evidence that links them to the issuer
+CREATE TABLE IF NOT EXISTS issuer_alias (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  lang TEXT,
+  kind TEXT,                        -- brand | legal
+  status TEXT NOT NULL,             -- verified | candidate
+  evidence TEXT,                    -- JSON
+  first_seen TEXT NOT NULL,
+  last_confirmed TEXT,
+  UNIQUE (issuer_id, alias)
+);
+
+-- Research observations from third-party sources (press, data providers, exchange disclosures)
+CREATE TABLE IF NOT EXISTS research_item (
+  id INTEGER PRIMARY KEY,
+  issuer_id TEXT NOT NULL,
+  topic TEXT NOT NULL,              -- results | ownership | leadership | description | price | announcement
+  field TEXT,                       -- e.g. revenue, holder name, CEO
+  value_num REAL,
+  value_text TEXT,
+  unit TEXT,
+  period TEXT,
+  value_kind TEXT,                  -- published | calculated | estimate
+  source_url TEXT NOT NULL,
+  source_name TEXT,
+  source_trust TEXT,
+  published_at TEXT,
+  quote TEXT,                       -- the sentence on the page that supports the value
+  found_via TEXT,                   -- search query or direct lookup
+  status TEXT,                      -- consistent | conflict | new | info
+  compare_note TEXT,
+  first_seen TEXT NOT NULL,
+  last_confirmed TEXT NOT NULL,
+  run_id TEXT,
+  UNIQUE (issuer_id, topic, field, period, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+  k TEXT PRIMARY KEY,
+  v TEXT
+);
+"""
+
+_local = threading.local()
+_write_lock = threading.RLock()
+
+
+def now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def connect():
+    con = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA busy_timeout=30000")
+    return con
+
+
+def conn():
+    c = getattr(_local, "con", None)
+    if c is None:
+        c = connect()
+        _local.con = c
+    return c
+
+
+def init():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    c = connect()
+    c.executescript(SCHEMA)
+    migrate(c)
+    c.commit()
+    c.close()
+
+
+FILING_COLS = {"doc_kind": "TEXT", "consolidated": "INTEGER", "audit": "TEXT", "months": "INTEGER", "doc_hash": "TEXT", "local_path": "TEXT",
+               "extract_status": "TEXT", "extract_note": "TEXT", "ocr_pages": "INTEGER", "pages": "INTEGER", "standard": "TEXT", "source_page": "TEXT", "size": "INTEGER"}
+
+
+def migrate(c):
+    have = {r[1] for r in c.execute("PRAGMA table_info(filing)")}
+    for k, t in dict(FILING_COLS, extractor_version="INTEGER").items():
+        if k not in have:
+            c.execute(f"ALTER TABLE filing ADD COLUMN {k} {t}")
+    have = {r[1] for r in c.execute("PRAGMA table_info(fin_fact)")}
+    for k, t in {"value_kind": "TEXT DEFAULT 'published'", "extractor_version": "INTEGER", "review_status": "TEXT", "reviewed_at": "TEXT", "review_note": "TEXT"}.items():
+        if k not in have:
+            c.execute(f"ALTER TABLE fin_fact ADD COLUMN {k} {t}")
+
+
+def write_lock():
+    return _write_lock
+
+
+def rows(sql, args=()):
+    return [dict(r) for r in conn().execute(sql, args).fetchall()]
+
+
+def row(sql, args=()):
+    r = conn().execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def scalar(sql, args=()):
+    r = conn().execute(sql, args).fetchone()
+    return r[0] if r else None
+
+
+def add_source(provider, kind, url=None, label=None, http_status=None, content_hash=None, note=None, retrieved_at=None, con=None):
+    con = con or conn()
+    cur = con.execute(
+        "INSERT INTO source_record(provider,kind,url,label,retrieved_at,http_status,content_hash,note) VALUES (?,?,?,?,?,?,?,?)",
+        (provider, kind, url, label, retrieved_at or now_iso(), http_status, content_hash, note),
+    )
+    return cur.lastrowid
+
+
+def kv_get(k, default=None):
+    r = row("SELECT v FROM kv WHERE k=?", (k,))
+    return json.loads(r["v"]) if r else default
+
+
+def kv_set(k, v):
+    with _write_lock:
+        conn().execute("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
+        conn().commit()

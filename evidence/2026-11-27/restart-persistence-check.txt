@@ -1,0 +1,6 @@
+EG-EGS30901C010 facts 50 filings 44 runs 4 price 21.72 kpi groups 2
+   sources [('verified', 'https://www.juhayna.com/financial-statements/'), ('candidate', 'https://www.juhayna.com/earnings-releases/')]
+EG-EGS729J1C018 facts 74 filings 73 runs 3 price 14.4 kpi groups 2
+   sources [('verified', 'https://cleopatrahospitals.com/en/investors/'), ('candidate', 'https://cleopatrahospitals.com/ar/investors/')]
+EG-EGS655L1C012 facts 39 filings 26 runs 3 price 11.35 kpi groups 1
+   sources [('verified', 'developments.com/en-us/financial/resultcenter'), ('candidate', 'https://ir.palmhillsdevelopments.com/')]

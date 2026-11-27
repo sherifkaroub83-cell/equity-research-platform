@@ -1,0 +1,15 @@
+BEFORE RESTART
+ticker ISPH | website ibnsina-pharma.com | price 10.17 | facts 21 | filings 71 | people 3 | desc True
+research items 68 | press articles opened 6 | corrections 3
+AFTER RESTART
+ticker ISPH | website ibnsina-pharma.com | price 10.17 | facts 21 | filings 71 | people 3 | desc True
+research items 68 | press articles opened 6 | corrections 3
+
+UPDATE 27 Nov 2026 09:30 - filing-date fix
+  Found: 12 Ibnsina filings had been dated by a page heading ("2026") instead of their own file names
+  (e.g. IbnSina-Pharma-Q4-Dec-25-Consolidated-En-FSs-Issued.pdf was shown as FY 2026, a period not yet ended).
+  Fix: app/discovery.py - the file name's own period/type outranks surrounding text; periods not yet ended
+  are rejected; app/autoextract.py redate_stored() re-checks stored, not-yet-extracted rows each run.
+  After two server restarts and two Extract & Update runs: 73 figures (was 21), 7 disputed,
+  latest extracted FY2025 (income + balance sheet), latest found Q3 2026 consolidated statements
+  (balance sheet extracted; income statement and cash flow pending).

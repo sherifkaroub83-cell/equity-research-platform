@@ -1,0 +1,606 @@
+"""FastAPI application: JSON API + the single-page web UI."""
+import json
+import os
+from datetime import date, timedelta
+
+import re
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import analytics, db, extract, markets, providers
+from .db import ROOT
+
+WEB = os.path.join(ROOT, "app", "web")
+app = FastAPI(title="Equity Research Platform", docs_url="/api/docs")
+RANGES = {"1M": 31, "3M": 92, "6M": 183, "YTD": None, "1Y": 366, "3Y": 1096, "5Y": 1827, "MAX": 100000}
+
+
+def _since(rng):
+    rng = (rng or "1Y").upper()
+    if rng == "YTD":
+        return f"{date.today().year}-01-01"
+    return (date.today() - timedelta(days=RANGES.get(rng, 366))).isoformat()
+
+
+def j(x):
+    return JSONResponse(x)
+
+
+# ---------------------------------------------------------------- shared lookups
+def index_latest(iid):
+    """Latest observation across providers, plus the previous close for direction."""
+    q = db.row("SELECT * FROM index_quote WHERE index_id=? ORDER BY substr(obs_time,1,10) DESC, CASE provider WHEN 'mubasher' THEN 0 ELSE 1 END, obs_time DESC LIMIT 1", (iid,))
+    if not q:
+        lv = db.rows("SELECT d, close, provider FROM index_level WHERE index_id=? ORDER BY d DESC LIMIT 2", (iid,))
+        if not lv:
+            return None
+        q = {"value": lv[0]["close"], "obs_time": lv[0]["d"] + "T00:00:00Z", "obs_kind": "daily close", "provider": lv[0]["provider"],
+             "prev_close": lv[1]["close"] if len(lv) > 1 else None}
+        if q["prev_close"]:
+            q["change"] = q["value"] - q["prev_close"]
+            q["change_pct"] = q["change"] / q["prev_close"] * 100
+    s = db.row("SELECT url, retrieved_at FROM source_record WHERE id=?", (q.get("source_id"),)) if q.get("source_id") else None
+    q["source_url"] = s["url"] if s else None
+    return q
+
+
+def index_card(r, spark=90):
+    syms = json.loads(r.get("symbols") or "{}")
+    lv = db.rows("""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'yahoo' THEN 0 ELSE 1 END) rn
+                    FROM index_level WHERE index_id=?) WHERE rn=1 ORDER BY d DESC LIMIT ?""", (r["id"], spark))
+    hist = db.row("SELECT MIN(d) first, MAX(d) last, COUNT(DISTINCT d) n FROM index_level WHERE index_id=?", (r["id"],))
+    mem = db.row("SELECT COUNT(*) n, MAX(effective_date) last FROM membership_event WHERE index_id=?", (r["id"],))
+    return {**{k: r[k] for k in ("id", "market", "name", "short", "exchange_code", "index_provider", "weighting", "description", "methodology_url", "nominal_constituents", "currency", "featured")},
+            "exchange": db.row("SELECT code, name, short FROM exchange WHERE code=?", (r["exchange_code"],)) if r["exchange_code"] else None,
+            "latest": index_latest(r["id"]), "spark": [[x["d"], x["close"]] for x in reversed(lv)], "history": hist, "membership": mem, "symbols": syms}
+
+
+def company_row(r):
+    return r
+
+
+COVERAGE_SQL = {
+    "verified": "EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id AND COALESCE(f.review_status,'')<>'disputed')",
+    "filings": "NOT EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id AND COALESCE(f.review_status,'')<>'disputed') AND EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id)",
+    "incomplete": "EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id AND fl.doc_kind='statements' AND fl.period_end > COALESCE((SELECT MAX(f.period_end) FROM fin_fact f WHERE f.issuer_id=i.id AND f.duration<>'I'),'0'))",
+    "listing": "NOT EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id) AND NOT EXISTS (SELECT 1 FROM filing fl WHERE fl.issuer_id=i.id)",
+}
+
+
+def coverage_counts(market):
+    return {k: db.scalar(f"SELECT COUNT(*) FROM issuer i WHERE i.market=? AND {v} AND EXISTS (SELECT 1 FROM listing l WHERE l.issuer_id=i.id AND l.is_primary=1)", (market,)) for k, v in COVERAGE_SQL.items()}
+
+
+def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None):
+    where = ["l.is_primary=1"]
+    args = []
+    if coverage in COVERAGE_SQL:
+        where.append(COVERAGE_SQL[coverage])
+    if market:
+        where.append("i.market=?")
+        args.append(market)
+    if exchange:
+        where.append("l.exchange_code=?")
+        args.append(exchange)
+    if q:
+        where.append("(i.name LIKE ? OR i.name_ar LIKE ? OR l.ticker LIKE ? OR l.isin LIKE ? OR i.legal_name LIKE ?)")
+        args += [f"%{q}%", f"%{q}%", f"{q}%", f"{q}%", f"%{q}%"]
+    w = " AND ".join(where)
+    total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
+    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.currency,
+                       (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
+                       (SELECT COUNT(*) FROM filing fl WHERE fl.issuer_id=i.id) filings,
+                       (SELECT MAX(f.period_end) FROM fin_fact f WHERE f.issuer_id=i.id) fin_latest,
+                       (SELECT q.price FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) price,
+                       (SELECT q.change_pct FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) change_pct,
+                       (SELECT q.trade_date FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) trade_date,
+                       (i.logo IS NOT NULL) has_logo
+                       FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w} GROUP BY i.id
+                       ORDER BY (facts>0) DESC, (price IS NOT NULL) DESC, i.name LIMIT ? OFFSET ?""", args + [limit, offset])
+    return {"total": total, "rows": rows}
+
+
+# ---------------------------------------------------------------- API
+@app.get("/api/markets")
+def api_markets():
+    out = []
+    for m in db.rows("SELECT * FROM market ORDER BY sort"):
+        ex = db.rows("""SELECT e.*, (SELECT COUNT(*) FROM listing l WHERE l.exchange_code=e.code AND l.is_primary=1) listings,
+                        (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
+                        (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_source
+                        FROM exchange e WHERE e.market=? ORDER BY e.code""", (m["code"],))
+        idx = [index_card(r, 60) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (m["code"],))]
+        covered = db.scalar("SELECT COUNT(DISTINCT issuer_id) FROM fin_fact f JOIN issuer i ON i.id=f.issuer_id WHERE i.market=?", (m["code"],))
+        out.append({**m, "exchanges": ex, "indices": idx, "with_financials": covered, "refreshed": db.kv_get(f"market_refreshed:{m['code']}")})
+    return j(out)
+
+
+@app.get("/api/market/{code}")
+def api_market(code: str):
+    m = db.row("SELECT * FROM market WHERE code=?", (code.upper(),))
+    if not m:
+        raise HTTPException(404)
+    code = m["code"]
+    ex = db.rows("""SELECT e.*, (SELECT COUNT(*) FROM listing l WHERE l.exchange_code=e.code AND l.is_primary=1) listings,
+                    (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
+                    (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_source,
+                    (SELECT s.url FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_url
+                    FROM exchange e WHERE e.market=? ORDER BY e.code""", (code,))
+    idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
+    run = db.row("SELECT * FROM extraction_run WHERE scope=? ORDER BY started_at DESC LIMIT 1", (f"market:{code}",))
+    recent = db.rows("""SELECT i.id, i.name, MAX(f.first_seen) at, COUNT(*) n FROM fin_fact f JOIN issuer i ON i.id=f.issuer_id
+                        WHERE i.market=? AND f.method LIKE '%column heading verified%' GROUP BY i.id ORDER BY at DESC LIMIT 6""", (code,))
+    return j({**m, "exchanges": ex, "indices": idx, "last_run": run, "refreshed": db.kv_get(f"market_refreshed:{code}"), "coverage": coverage_counts(code), "recent_discoveries": recent})
+
+
+@app.get("/api/directory")
+def api_directory(market: str = None, q: str = None, limit: int = 60, offset: int = 0, exchange: str = None, coverage: str = None):
+    return j(directory(market and market.upper(), q, min(limit, 500), offset, exchange, coverage))
+
+
+@app.get("/api/search")
+def api_search(q: str):
+    d = directory(None, q, 12)
+    idx = db.rows("SELECT id, name, short, market FROM stock_index WHERE name LIKE ? OR short LIKE ? OR id LIKE ? LIMIT 6", (f"%{q}%", f"%{q}%", f"%{q}%"))
+    return j({"companies": d["rows"], "indices": idx})
+
+
+@app.get("/api/index/{iid}")
+def api_index(iid: str, range: str = "1Y"):
+    r = db.row("SELECT * FROM stock_index WHERE id=?", (iid,))
+    if not r:
+        raise HTTPException(404)
+    card = index_card(r, 0)
+    since = _since(range)
+    lv = db.rows("""SELECT d, open o, high h, low l, close c, provider FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'yahoo' THEN 0 ELSE 1 END) rn
+                    FROM index_level WHERE index_id=? AND d>=?) WHERE rn=1 ORDER BY d""", (iid, since))
+    provs = db.rows("""SELECT il.provider, MIN(il.d) first, MAX(il.d) last, COUNT(*) n, MAX(s.url) url FROM index_level il LEFT JOIN source_record s ON s.id=il.source_id
+                       WHERE il.index_id=? GROUP BY il.provider""", (iid,))
+    quotes = db.rows("SELECT q.*, s.url source_url FROM index_quote q LEFT JOIN source_record s ON s.id=q.source_id WHERE q.index_id=? ORDER BY q.obs_time DESC LIMIT 6", (iid,))
+    memb_id = {"EGX30CAP": "EGX30", "EGX30TR": "EGX30"}.get(iid, iid)
+    mem = markets.membership(memb_id)
+    if mem:
+        for c in mem["current"]:
+            if c.get("listing_id"):
+                q = analytics.latest_quote(c["listing_id"])
+                c["price"] = q["price"] if q else None
+                c["change_pct"] = q["change_pct"] if q else None
+                c["trade_date"] = q["trade_date"] if q else None
+                c["facts"] = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=?", (c["issuer_id"],))
+    perf = {}
+    allv = db.rows("""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'yahoo' THEN 0 ELSE 1 END) rn FROM index_level WHERE index_id=?) WHERE rn=1 ORDER BY d""", (iid,))
+    if allv:
+        last = allv[-1]
+        for k, days in (("1M", 30), ("3M", 91), ("YTD", None), ("1Y", 365), ("3Y", 1095), ("5Y", 1826)):
+            ref_d = f"{last['d'][:4]}-01-01" if k == "YTD" else (date.fromisoformat(last["d"]) - timedelta(days=days)).isoformat()
+            prior = [x for x in allv if x["d"] < ref_d] if k == "YTD" else [x for x in allv if x["d"] <= ref_d]
+            if prior and (date.fromisoformat(ref_d) - date.fromisoformat(prior[-1]["d"])).days < 15:
+                perf[k] = (last["close"] / prior[-1]["close"] - 1) * 100
+    return j({**card, "levels": lv, "level_sources": provs, "quotes": quotes, "membership": mem, "membership_index": memb_id, "performance": perf, "range": range})
+
+
+@app.post("/api/market/{code}/refresh")
+def api_market_refresh(code: str):
+    rid, new = markets.start_market_run(code.upper())
+    return j({"run_id": rid, "started": new})
+
+
+@app.get("/api/company/{iid}")
+def api_company(iid: str):
+    iss = db.row("SELECT id, market, name, legal_name, name_ar, sector, industry, kind, description, description_source_id, website, logo_source, (logo IS NOT NULL) has_logo, fye_month, reporting_currency, employees, founded, cik, profile_checked_at, profile_changed_at FROM issuer WHERE id=?", (iid,))
+    if not iss:
+        raise HTTPException(404)
+    if iss["description_source_id"]:
+        iss["description_source"] = db.row("SELECT provider, url, label, retrieved_at FROM source_record WHERE id=?", (iss["description_source_id"],))
+    listings = db.rows("SELECT l.*, e.name exchange_name, e.short exchange_short FROM listing l JOIN exchange e ON e.code=l.exchange_code WHERE l.issuer_id=? ORDER BY l.is_primary DESC, l.id", (iid,))
+    for l in listings:
+        l["symbols"] = json.loads(l["symbols"] or "{}")
+        l["resolution"] = json.loads(l["resolution"] or "{}")
+    lst = listings[0] if listings else None
+    quote = analytics.latest_quote(lst["id"]) if lst else None
+    rejected = db.rows("SELECT provider, price, trade_date, reject_reason, retrieved_at FROM quote WHERE listing_id=? AND accepted=0 ORDER BY retrieved_at DESC LIMIT 3", (lst["id"],)) if lst else []
+    last_bar = analytics.last_close_from_bars(lst["id"]) if lst else None
+    price = quote["price"] if quote else None
+    mcap = analytics.market_cap(iid, price, quote["currency"] if quote else None) if price else None
+    k = analytics.kpis(iid)
+    people = db.rows("SELECT * FROM person_role WHERE issuer_id=? ORDER BY current DESC, CASE WHEN role LIKE '%Chair%' THEN 0 WHEN role LIKE '%Chief Executive%' THEN 1 ELSE 2 END, last_confirmed DESC", (iid,))
+    merged = {}
+    for p in people:  # one card per person: official biography first, provider listings as corroboration
+        pk = " ".join(p["person"].lower().split())
+        official = (p["source_label"] or "").lower().startswith(("telecom", "issuer")) or bool(p["bio"])
+        if pk not in merged:
+            merged[pk] = {**p, "also": [], "official": official}
+        else:
+            m = merged[pk]
+            if official and not m["official"]:
+                merged[pk] = {**p, "also": m["also"] + [{"role": m["role"], "label": m["source_label"], "url": m["source_url"], "as_of": m["as_of"]}], "official": True}
+            else:
+                m["also"].append({"role": p["role"], "label": p["source_label"], "url": p["source_url"], "as_of": p["as_of"]})
+    people = list(merged.values())
+    owners = db.rows("SELECT * FROM ownership WHERE issuer_id=? ORDER BY is_controlling DESC, pct DESC", (iid,))
+    filings = db.rows("SELECT id, form, title, fiscal_year, fiscal_period, period_end, published_at, url, basis, provider, status, first_seen, last_seen FROM filing WHERE issuer_id=? ORDER BY COALESCE(published_at, period_end) DESC, id DESC LIMIT 60", (iid,))
+    runs = db.rows("SELECT id, scope, status, started_at, finished_at, summary_text FROM extraction_run WHERE issuer_id=? ORDER BY started_at DESC LIMIT 15", (iid,))
+    active = db.row("SELECT id FROM extraction_run WHERE issuer_id=? AND status='running' ORDER BY started_at DESC LIMIT 1", (iid,))
+    srcs = db.rows("""SELECT provider, kind, url, label, MAX(retrieved_at) retrieved_at FROM source_record WHERE id IN (
+                       SELECT source_id FROM fin_fact WHERE issuer_id=? UNION SELECT source_id FROM quote WHERE listing_id IN (SELECT id FROM listing WHERE issuer_id=?)
+                       UNION SELECT source_id FROM price_bar WHERE listing_id IN (SELECT id FROM listing WHERE issuer_id=?) UNION SELECT source_id FROM person_role WHERE issuer_id=?
+                       UNION SELECT source_id FROM filing WHERE issuer_id=? UNION SELECT description_source_id FROM issuer WHERE id=?) GROUP BY provider, kind, url ORDER BY retrieved_at DESC""", (iid,) * 6)
+    memberships = db.rows("""SELECT e.index_id, s.short, MAX(e.effective_date) d, (SELECT e2.action FROM membership_event e2 WHERE e2.index_id=e.index_id AND e2.listing_id=e.listing_id ORDER BY e2.effective_date DESC LIMIT 1) last_action
+                             FROM membership_event e JOIN stock_index s ON s.id=e.index_id WHERE e.listing_id IN (SELECT id FROM listing WHERE issuer_id=?) GROUP BY e.index_id""", (iid,))
+    return j({"issuer": iss, "listings": listings, "quote": quote, "rejected_quotes": rejected, "last_bar": last_bar, "market_cap": mcap, "kpis": k,
+              "people": people, "owners": owners, "filings": filings, "runs": runs, "active_run": active["id"] if active else None,
+              "coverage": analytics.coverage(iid), "sources": srcs, "memberships": memberships,
+              "ratios": analytics.ratios(iid), "plan": [{"stage": s, "provider": p, "label": l, "url": u} for s, p, l, u in extract.plan_for(db.row("SELECT * FROM issuer WHERE id=?", (iid,)), lst)]})
+
+
+@app.get("/api/company/{iid}/prices")
+def api_prices(iid: str, range: str = "1Y"):
+    lst = extract.primary_listing(iid)
+    if not lst:
+        return j({"bars": []})
+    since = _since(range)
+    bars = db.rows("""SELECT d, open o, high h, low l, close c, adj_close a, volume v, provider FROM (
+                      SELECT *, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 WHEN 'yahoo' THEN 1 ELSE 2 END) rn FROM price_bar WHERE listing_id=? AND d>=?)
+                      WHERE rn=1 ORDER BY d""", (lst["id"], since))
+    acts = db.rows("SELECT d, kind, value, detail, provider FROM corporate_action WHERE listing_id=? AND d>=? ORDER BY d", (lst["id"], since))
+    splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
+    adjusted = 0
+    for b in bars:  # one consistent split-adjusted series: Yahoo closes are as traded, stockanalysis history is split-adjusted
+        if b["provider"] == "yahoo":
+            f = analytics.split_factor(splits, b["d"])
+            if f != 1:
+                for k in ("o", "h", "l", "c"):
+                    if b[k] is not None:
+                        b[k] = b[k] / f
+                adjusted += 1
+    provs = db.rows("""SELECT pb.provider, MIN(pb.d) first, MAX(pb.d) last, COUNT(*) n, MAX(s.url) url FROM price_bar pb LEFT JOIN source_record s ON s.id=pb.source_id
+                       WHERE pb.listing_id=? GROUP BY pb.provider""", (lst["id"],))
+    # gaps > 20 days are reported, never interpolated
+    gaps = []
+    for a, b in zip(bars, bars[1:]):
+        if (date.fromisoformat(b["d"]) - date.fromisoformat(a["d"])).days > 20:
+            gaps.append({"from": a["d"], "to": b["d"]})
+    return j({"bars": bars, "actions": acts, "sources": provs, "gaps": gaps, "currency": lst["currency"], "range": range, "split_adjusted": adjusted, "splits": splits})
+
+
+@app.get("/api/company/{iid}/statements")
+def api_statements(iid: str):
+    st, rec = analytics.statements(iid)
+    return j({**st, "conflicts": rec["conflicts"]})
+
+
+@app.get("/api/company/{iid}/logo")
+def api_logo(iid: str):
+    r = db.row("SELECT logo, logo_mime FROM issuer WHERE id=?", (iid,))
+    if not r or not r["logo"]:
+        raise HTTPException(404)
+    return Response(r["logo"], media_type=r["logo_mime"] or "image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.post("/api/company/{iid}/extract")
+def api_extract(iid: str):
+    try:
+        rid, new = extract.start_company_run(iid)
+    except KeyError:
+        raise HTTPException(404)
+    return j({"run_id": rid, "started": new})
+
+
+@app.get("/api/runs/{rid}")
+def api_run(rid: str):
+    r = db.row("SELECT * FROM extraction_run WHERE id=?", (rid,))
+    if not r:
+        raise HTTPException(404)
+    r["summary"] = json.loads(r["summary"] or "{}")
+    steps = db.rows("SELECT * FROM run_step WHERE run_id=? ORDER BY seq", (rid,))
+    for s in steps:
+        s["counts"] = json.loads(s["counts"] or "null")
+    changes = db.rows("SELECT domain, item, change, old_value, new_value, ref FROM run_change WHERE run_id=? ORDER BY CASE change WHEN 'added' THEN 0 WHEN 'changed' THEN 1 WHEN 'conflict' THEN 2 WHEN 'rejected' THEN 3 ELSE 4 END, id LIMIT 400", (rid,))
+    tally = db.rows("SELECT domain, change, COUNT(*) n FROM run_change WHERE run_id=? GROUP BY domain, change", (rid,))
+    iss = db.row("SELECT id, name FROM issuer WHERE id=?", (r["issuer_id"],)) if r["issuer_id"] else None
+    return j({**r, "steps": steps, "changes": changes, "tally": tally, "issuer": iss})
+
+
+@app.get("/api/runs")
+def api_runs(issuer: str = None, limit: int = 30):
+    if issuer:
+        return j(db.rows("SELECT id, issuer_id, scope, status, started_at, finished_at, summary_text FROM extraction_run WHERE issuer_id=? ORDER BY started_at DESC LIMIT ?", (issuer, limit)))
+    return j(db.rows("SELECT r.id, r.issuer_id, i.name, r.scope, r.status, r.started_at, r.finished_at, r.summary_text FROM extraction_run r LEFT JOIN issuer i ON i.id=r.issuer_id WHERE r.scope NOT LIKE 'legacy%' ORDER BY r.started_at DESC LIMIT ?", (limit,)))
+
+
+STMT_METRICS = {"income": ("revenue", "grossProfit", "opProfit", "npOwners", "netProfit", "pbt", "financeCost", "nii"),
+                "balance": ("assets", "liabilities", "equity", "currentAssets", "cash", "loans", "deposits"),
+                "cashflow": ("cfo", "capex", "cfi", "cff")}
+
+
+@app.get("/api/company/{iid}/coverage")
+def api_coverage(iid: str):
+    """Per reporting period: which primary statements are extracted, awaiting review or missing."""
+    facts = db.rows("SELECT metric, period_end, duration, months, filing_id, ocr FROM fin_fact WHERE issuer_id=?", (iid,))
+    lines = db.rows("""SELECT statement, period_end, months, status, COUNT(*) n, MIN(page) page, filing_id FROM statement_line
+                       WHERE issuer_id=? AND period_end IS NOT NULL GROUP BY statement, period_end, months, status, filing_id""", (iid,))
+    filings = db.rows("""SELECT id, title, url, period_end, months, doc_kind, extract_status, extract_note, local_path, consolidated, audit, language,
+                         published_at, first_seen, pages, ocr_pages, form FROM filing WHERE issuer_id=? ORDER BY period_end DESC""", (iid,))
+    periods = set()
+    for f in facts:
+        if f["duration"] != "I":
+            periods.add((f["period_end"], "annual" if f["duration"] == "FY" else "interim"))
+    for f in filings:
+        if not f["period_end"]:
+            continue
+        annual = f["months"] == 12 or (f["months"] is None and ((f["form"] or "").startswith(("10-K", "20-F", "Annual")) or (f["title"] or "").startswith(("FY", "Annual"))))
+        periods.add((f["period_end"], "annual" if annual else "interim"))
+    out = []
+    for pe, kind in sorted(periods, reverse=True)[:10]:
+        row = {"period_end": pe, "kind": kind, "statements": {}}
+        for stmt, mets in STMT_METRICS.items():
+            if stmt == "balance":
+                got = [f for f in facts if f["metric"] in mets and f["period_end"] == pe and f["duration"] == "I"]
+            else:
+                got = [f for f in facts if f["metric"] in mets and f["period_end"] == pe and f["duration"] != "I" and ((f["duration"] == "FY") == (kind == "annual"))]
+            ls = [l for l in lines if l["statement"] == stmt and l["period_end"] == pe and (stmt == "balance" or ((l["months"] == 12) == (kind == "annual")))]
+            flagged = sum(l["n"] for l in ls if l["status"] != "accepted")
+            stt = ("extracted" if not flagged else "extracted-flags") if got else ("review" if flagged else "missing")
+            row["statements"][stmt] = {"status": stt, "metrics": sorted({f["metric"] for f in got}), "flagged": flagged, "ocr": any(f["ocr"] for f in got),
+                                       "page": min([l["page"] for l in ls], default=None),
+                                       "filing_id": got[0]["filing_id"] if got else (ls[0]["filing_id"] if ls else None)}
+        fl = [f for f in filings if f["period_end"] == pe and (f["months"] is None or (f["months"] == 12) == (kind == "annual"))]
+        used_ids = [v["filing_id"] for v in row["statements"].values() if v["filing_id"]]
+        primary = next((f for f in fl if f["extract_status"] in ("extracted", "partial", "needs review", "failed")), None) or \
+            next((f for f in fl if f["id"] in used_ids), None)
+        if not primary and used_ids:
+            # figures for this period came from the comparative column of a later document
+            src_f = next((f for f in filings if f["id"] == used_ids[0]), None)
+            if src_f:
+                primary = {**src_f, "title": f"{src_f['title']} - comparative column"}
+        if not primary and fl:
+            primary = fl[0]
+        if primary and primary.get("extract_note"):
+            try:
+                primary = {**primary, "extract_note": json.loads(primary["extract_note"])}
+            except Exception:
+                pass
+        row["filing"] = primary
+        row["other_documents"] = max(0, len(fl) - (1 if primary else 0))
+        sts = [v["status"] for v in row["statements"].values()]
+        row["status"] = ("complete" if all(x.startswith("extracted") for x in sts) else "partial" if any(x.startswith("extracted") for x in sts)
+                         else "awaiting review" if "review" in sts else "located, not extracted" if primary else "missing")
+        out.append(row)
+    return j({"periods": out})
+
+
+@app.get("/api/company/{iid}/sources")
+def api_sources(iid: str):
+    rs = db.rows("SELECT * FROM reporting_source WHERE issuer_id=? ORDER BY CASE status WHEN 'user' THEN 0 WHEN 'verified' THEN 1 WHEN 'needs-review' THEN 2 ELSE 3 END, docs_found DESC", (iid,))
+    for r in rs:
+        r["evidence"] = json.loads(r["evidence"] or "{}")
+    from .providers.legacy_engine import registered_ir
+    reg = registered_ir().get(iid)
+    return j({"sources": rs, "configured": {"label": reg.get("label"), "url": reg.get("page")} if reg else None})
+
+
+@app.post("/api/company/{iid}/sources")
+async def api_add_source(iid: str, request: Request):
+    body = await request.json()
+    url = (body.get("url") or "").strip()
+    if not re.match(r"^https?://\S+\.\S+", url):
+        raise HTTPException(400, "Enter a full http(s) URL")
+    con = db.conn()
+    with db.write_lock():
+        con.execute("""INSERT INTO reporting_source(issuer_id,url,kind,status,evidence,docs_found,first_seen) VALUES(?,?,?,?,?,?,?)
+                       ON CONFLICT(issuer_id,url) DO UPDATE SET status='user', kind='user'""",
+                    (iid, url, "user", "user", json.dumps({"supplied_by": "user", "note": "Checked first on the next Extract & Update; documents found there must still name the issuer."}), 0, db.now_iso()))
+        con.commit()
+    return j({"ok": True})
+
+
+@app.get("/api/filing/{fid}/lines")
+def api_filing_lines(fid: int):
+    f = db.row("SELECT * FROM filing WHERE id=?", (fid,))
+    if not f:
+        raise HTTPException(404)
+    try:
+        f["extract_note"] = json.loads(f["extract_note"] or "{}")
+    except Exception:
+        pass
+    rows = db.rows("SELECT * FROM statement_line WHERE filing_id=? ORDER BY CASE statement WHEN 'income' THEN 0 WHEN 'balance' THEN 1 ELSE 2 END, page, row_no, col_no", (fid,))
+    out = {}
+    for r in rows:
+        st = out.setdefault(r["statement"], {"pages": [], "columns": {}, "rows": {}})
+        if r["page"] not in st["pages"]:
+            st["pages"].append(r["page"])
+        st["columns"][r["col_no"]] = {"heading": r["col_heading"], "period_end": r["period_end"], "months": r["months"]}
+        rr = st["rows"].setdefault(f"{r['page']}:{r['row_no']}", {"label": r["label"], "metric": r["metric"], "page": r["page"], "cells": {}})
+        rr["cells"][r["col_no"]] = {"value": r["value"], "raw": r["raw"], "status": r["status"], "note": r["note"], "ocr": r["ocr"]}
+    for st in out.values():
+        st["rows"] = list(st["rows"].values())
+    return j({"filing": f, "statements": out})
+
+
+@app.get("/api/company/{iid}/status")
+def api_company_status(iid: str):
+    """Concise financial status: latest period found vs latest period extracted, gaps, freshness per domain."""
+    stmt_kinds = ("statements", "annual-report", "10-K", "10-Q", None)
+    filings = db.rows("""SELECT id, title, url, period_end, months, published_at, first_seen, extract_status, extractor_version, language, consolidated, local_path, doc_kind, form
+                         FROM filing WHERE issuer_id=? AND period_end IS NOT NULL ORDER BY period_end DESC, CASE extract_status WHEN 'extracted' THEN 0 WHEN 'partial' THEN 1 ELSE 2 END, language='ar'""", (iid,))
+    stmt_filings = [f for f in filings if (f["doc_kind"] in ("statements", "annual-report") or f["form"] in ("10-K", "10-Q", "20-F") or (f["doc_kind"] is None and f["form"] and "statement" in (f["form"] or "").lower()))]
+    facts = db.rows("SELECT metric, period_end, duration, review_status, value_kind FROM fin_fact WHERE issuer_id=?", (iid,))
+    groups = {"income": {"revenue", "npOwners", "netProfit", "grossProfit", "opProfit", "nii"}, "balance": {"assets", "equity", "liabilities"}, "cashflow": {"cfo", "capex", "cfi", "cff"}}
+
+    def stmts_for(pe):
+        out = {}
+        for k, mets in groups.items():
+            got = [f for f in facts if f["period_end"] == pe and f["metric"] in mets and ((k == "balance") == (f["duration"] == "I"))]
+            out[k] = "extracted" if any(f["review_status"] != "disputed" for f in got) else ("disputed" if got else "missing")
+        return out
+    extracted_periods = sorted({f["period_end"] for f in facts if f["duration"] != "I" and f["review_status"] != "disputed"}, reverse=True)
+    latest_ext = extracted_periods[0] if extracted_periods else None
+    latest_found = stmt_filings[0] if stmt_filings else None
+    gap = None
+    if latest_found and (not latest_ext or latest_found["period_end"] > latest_ext or stmts_for(latest_found["period_end"]) != {"income": "extracted", "balance": "extracted", "cashflow": "extracted"}):
+        s = stmts_for(latest_found["period_end"])
+        incomplete = [k for k, v in s.items() if v != "extracted"]
+        if incomplete:
+            # the best document for that period (English, consolidated first)
+            cands = [f for f in stmt_filings if f["period_end"] == latest_found["period_end"]]
+            gap = {"period_end": latest_found["period_end"], "months": latest_found["months"], "statements": s, "incomplete": incomplete, "filings": cands[:4]}
+    fr = {r["domain"]: r for r in db.rows("SELECT * FROM freshness WHERE issuer_id=?", (iid,))}
+    people = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM person_role WHERE issuer_id=?", (iid,))
+    owners = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM ownership WHERE issuer_id=?", (iid,))
+    own_research = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM research_item WHERE issuer_id=? AND topic='ownership'", (iid,))
+    q = db.row("""SELECT q.trade_date, q.obs_time, q.retrieved_at FROM quote q JOIN listing l ON l.id=q.listing_id WHERE l.issuer_id=? AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1""", (iid,))
+    reviewed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='reviewed'", (iid,))
+    disputed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='disputed'", (iid,))
+    alias = db.rows("SELECT alias, kind, lang, evidence FROM issuer_alias WHERE issuer_id=? AND status='verified' ORDER BY kind='legal' DESC", (iid,))
+    for a in alias:
+        a["evidence"] = json.loads(a["evidence"] or "{}")
+    return j({
+        "latest_found": latest_found, "latest_extracted": {"period_end": latest_ext, "statements": stmts_for(latest_ext) if latest_ext else None},
+        "gap": gap, "facts": len(facts), "reviewed": reviewed, "disputed": disputed,
+        "freshness": {
+            "prices": {"observed": q["obs_time"] if q else None, "checked": (fr.get("prices") or {}).get("last_attempt"), "result": (fr.get("prices") or {}).get("last_result")},
+            "financials": {"latest_period": latest_ext, "checked": (fr.get("financials") or {}).get("last_attempt"), "result": (fr.get("financials") or {}).get("last_result")},
+            "ownership": {"items": (owners["n"] or 0) + (own_research["n"] or 0), "checked": max(filter(None, [owners["at"], own_research["at"], (fr.get("ownership") or {}).get("last_attempt")]), default=None),
+                          "named_holders": owners["n"] or 0},
+            "leadership": {"people": people["n"] or 0, "checked": people["at"]},
+        },
+        "aliases": alias,
+    })
+
+
+@app.get("/api/company/{iid}/research")
+def api_company_research(iid: str):
+    items = db.rows("SELECT * FROM research_item WHERE issuer_id=? ORDER BY topic, CASE status WHEN 'conflict' THEN 0 WHEN 'new' THEN 1 WHEN 'consistent' THEN 2 ELSE 3 END, period DESC, published_at DESC", (iid,))
+    corrections = db.rows("SELECT * FROM fact_correction WHERE issuer_id=? ORDER BY at DESC LIMIT 40", (iid,))
+    return j({"items": items, "corrections": corrections})
+
+
+@app.post("/api/fact/{fid}/review")
+async def api_fact_review(fid: int, request: Request):
+    """Record a human review of one figure (separate from automated validation)."""
+    body = await request.json()
+    st = body.get("status")
+    if st not in ("reviewed", "rejected", None):
+        raise HTTPException(400)
+    con = db.conn()
+    with db.write_lock():
+        con.execute("UPDATE fin_fact SET review_status=?, reviewed_at=?, review_note=? WHERE id=?", (st, db.now_iso() if st else None, body.get("note"), fid))
+        con.commit()
+    return j({"ok": True})
+
+
+@app.post("/api/filing/{fid}/retry")
+def api_filing_retry(fid: int):
+    try:
+        rid, new = extract.start_retry_run(fid)
+    except KeyError:
+        raise HTTPException(404)
+    return j({"run_id": rid, "started": new})
+
+
+@app.get("/api/filing/{fid}/pdf")
+def api_filing_pdf(fid: int):
+    f = db.row("SELECT local_path FROM filing WHERE id=?", (fid,))
+    if not f or not f["local_path"]:
+        raise HTTPException(404)
+    return FileResponse(os.path.join(ROOT, f["local_path"]), media_type="application/pdf")
+
+
+@app.get("/api/fact/{fid}")
+def api_fact(fid: int):
+    f = db.row("SELECT * FROM fin_fact WHERE id=?", (fid,))
+    if not f:
+        raise HTTPException(404)
+    f["filing"] = db.row("SELECT * FROM filing WHERE id=?", (f["filing_id"],)) if f["filing_id"] else None
+    f["source"] = db.row("SELECT * FROM source_record WHERE id=?", (f["source_id"],)) if f["source_id"] else None
+    f["others"] = db.rows("SELECT f.id, f.value, f.basis, f.doc_key, f.comparative, f.page, fl.title FROM fin_fact f LEFT JOIN filing fl ON fl.id=f.filing_id WHERE f.issuer_id=? AND f.metric=? AND f.period_end=? AND f.duration=? AND f.id<>?",
+                          (f["issuer_id"], f["metric"], f["period_end"], f["duration"], fid))
+    if f["filing"] and f["filing"].get("local_path"):
+        f["local_docs"] = [f["filing"]["local_path"]]
+        f["pdf_url"] = f"/api/filing/{f['filing']['id']}/pdf#page={f['page'] or 1}"
+    elif f["filing"] and f["filing"].get("ext_id"):
+        import glob
+        h = str(f["filing"]["ext_id"]).split(":")[-1]
+        f["local_docs"] = [os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "data", "docs", f["issuer_id"], f"*{h}*.pdf"))]
+    return j(f)
+
+
+@app.get("/api/ticker")
+def api_ticker():
+    items = []
+    for r in db.rows("SELECT * FROM stock_index WHERE featured=1 ORDER BY market='EG' DESC, market, sort"):
+        q = index_latest(r["id"])
+        if q:
+            items.append({"kind": "index", "id": r["id"], "symbol": r["short"], "market": r["market"], "value": q["value"], "change": q.get("change"), "change_pct": q.get("change_pct"), "obs_time": q["obs_time"], "provider": q["provider"]})
+    for r in db.rows("""SELECT i.id, i.market, l.ticker, q.price, q.change, q.change_pct, q.obs_time, q.trade_date, q.provider, q.currency FROM quote q JOIN listing l ON l.id=q.listing_id JOIN issuer i ON i.id=l.issuer_id
+                        WHERE q.accepted=1 AND q.id IN (SELECT MAX(id) FROM quote WHERE accepted=1 GROUP BY listing_id) ORDER BY i.market, l.ticker LIMIT 40"""):
+        items.append({"kind": "stock", "id": r["id"], "symbol": r["ticker"], "market": r["market"], "value": r["price"], "change": r["change"], "change_pct": r["change_pct"], "obs_time": r["obs_time"], "provider": r["provider"], "currency": r["currency"]})
+    return j(items)
+
+
+@app.get("/api/news")
+def api_news(market: str = None, limit: int = 40, kind: str = None):
+    w, a = [], []
+    if market and market.upper() != "ALL":
+        w.append("market=?")
+        a.append(market.upper())
+    if kind:
+        w.append("kind=?")
+        a.append(kind)
+    wh = ("WHERE " + " AND ".join(w)) if w else ""
+    return j(db.rows(f"SELECT * FROM news_item {wh} ORDER BY COALESCE(published_at, retrieved_at) DESC LIMIT ?", a + [limit]))
+
+
+@app.get("/api/compare")
+def api_compare(ids: str):
+    out = []
+    idl = [x for x in ids.split(",") if x][:6]
+    for iid in idl:
+        iss = db.row("SELECT id, name, name_ar, market, kind, reporting_currency, fye_month FROM issuer WHERE id=?", (iid,))
+        if not iss:
+            continue
+        lst = extract.primary_listing(iid)
+        q = analytics.latest_quote(lst["id"]) if lst else None
+        rec = analytics.reconcile(iid)["selected"]
+        fy = {k[1]: None for k in rec if k[2] == "FY"}
+        bars = db.rows("""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 ELSE 1 END) rn FROM price_bar WHERE listing_id=?) WHERE rn=1 ORDER BY d""", (lst["id"],)) if lst else []
+        ret1y = None
+        if bars:
+            ref = (date.fromisoformat(bars[-1]["d"]) - timedelta(days=365)).isoformat()
+            prior = [b for b in bars if b["d"] <= ref]
+            if prior and (date.fromisoformat(ref) - date.fromisoformat(prior[-1]["d"])).days < 15:
+                ret1y = (bars[-1]["close"] / prior[-1]["close"] - 1) * 100
+        figs = {}
+        for (m, pe, dur), s in rec.items():
+            if dur in ("FY", "I"):
+                o = s["obs"]
+                figs.setdefault(pe[:4], {})[m] = {"value": s["value"], "currency": o["currency"], "fact_id": o["id"], "doc": o.get("filing_title") or o.get("table_ref"), "url": o.get("filing_url") or o.get("source_url"), "period_end": pe, "status": s["status"], "basis": o["basis"]}
+        mc = analytics.market_cap(iid, q["price"], q["currency"]) if q else None
+        out.append({"issuer": iss, "ticker": lst["ticker"] if lst else None, "exchange": lst["exchange_code"] if lst else None, "quote": q, "market_cap": mc,
+                    "return_1y": ret1y, "years": figs, "ratios": analytics.ratios(iid),
+                    "spark": [[b["d"], b["close"]] for b in bars[-260:]]})
+    years = sorted({y for c in out for y in c["years"]}, reverse=True)
+    common = [y for y in years if all(y in c["years"] and "revenue" in c["years"][y] or "npOwners" in c["years"].get(y, {}) for c in out)]
+    currencies = sorted({(c["years"].get(common[0], {}).get("revenue") or c["years"].get(common[0], {}).get("npOwners") or {}).get("currency") for c in out}) if common else []
+    return j({"companies": out, "years": years, "common_years": common, "currencies": [c for c in currencies if c]})
+
+
+@app.get("/api/providers")
+def api_providers():
+    return j(providers.all_providers())
+
+
+@app.get("/api/status")
+def api_status():
+    return j({"db": os.path.relpath(db.DB_PATH, ROOT), "issuers": db.scalar("SELECT COUNT(*) FROM issuer"), "facts": db.scalar("SELECT COUNT(*) FROM fin_fact"),
+              "runs": db.scalar("SELECT COUNT(*) FROM extraction_run"), "legacy_import": db.kv_get("legacy_import")})
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(WEB, "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=WEB), name="static")

@@ -1,0 +1,61 @@
+init: True  max 10000 lang en-US
+[492]telecomegypt@
+[500]Telecom Egypt Company and its Subsidiaries
+[502]Consolidated statement of financial position
+[500]As at December [878]31, [959]2025
+[537](Amounts in thousands of Egyptian Pounds)
+[2054](Restated) [2323](Restated)
+[1716]December [1906]31, [1990]Decem ber [2178]31, [2322]January l,
+[1589]Notes [1874]2025 [2144]2024 [2411]2024
+[499]ASSETS
+[499]Non-current assets
+[501]Property and equipment [1628]5 [2038]94.301,693
+[499]Right-of-use assets [1628]6 [2062]1.240.587 [2360]766.704
+[502]Intangible assets [1627]7 [1768]24,487,896 [2036]24.528,028
+[501]Investments in associates [1627]8 [2311]14,938.030
+[501]Financial assets at F VOCI [1627]9 [1826]112,828 [2095]120.476 [2381]83,442
+[498]Trade and other receivables [1621]12 [1843]85,273 [2096]107.262 [2381]74.870
+[499]Total non-current assets [1751]168026.738 [2021]138.832.325 [2290]109.629.817
+[500]Current assets
+[500]Inventories [1620]11 [1790]7,389,186 [2059]8, [2096]106,567
+[498]Trade and other receivables [1621]12 [2037]24.131,248
+[499]Current income tax [2090]740,252 [2360]890,660
+[499]Financial assets at amortised cost [1079]- [1104]Treasury Bills [1622]13 [1789]2,584,576
+[499]Cash and bank balances [1621]14 [2059]8.279.240 [2312]10.9770982
+[2036]41,257,307 [2306]32,364.123
+[498]Assets held for sale [1616]30
+[498]Total current assets [2036]41.257.307 [2306]32.364.123
+[497]TOTAL ASSETS [2020]180.089.632 [2291]141.993.940
+[499]EQUITY AND LIABILITIES
+[498]Equity
+[500]Share capital [1622]15
+[500]Reserves [1620]15 [2061]7,918.668 [2328]6.719.676
+[500]Retained eamines [1769]22.610,957 [2064]1.754.407 [2312]16.857.463
+[500]Equity attributable to the Owners of the Parent [1769]47,874,473 [2037]26.743.791
+[495]Non-contro!ling interest [1844]37,479 [2112]22,155 [2386]16.439
+[498]Total equity [1769]47,911.952 [2038]26,765.946 [2306]40.664294
+[499]Non-current liabilities
+[498]Loans and borrowings [1621]16 [2037]38.411.459 [2312]19,725.744
+[499]Lease liabilities [1628]6 [1823]711,793 [2065]1.050.411 [2362]809,090
+[497]Trade payables [1622]17
+[499]Deferred income [1622]18 [2061]6.850,092
+[500]Deferred tax liabilities [1623]IO [2065]l. [2097]197.491 [2328]3.415.774
+[497]Total non-current liabilities [2039]63.690.834 [2308]37.844.230
+[499]Current liabilities
+[499]Loans and borrowings [1622]16 [1769]38,433,287 [2037]43.064.614
+[499]Lease liabilities [1627]6 [1824]600,238 [2091]483.041 [2367]173,297
+[497]Trade and other payables [1622]17 [1769]39,684,446 [2039]37,424, [2172]186
+[500]Deferred income [1622]18 [1791]6,462,913
+[497]Amount due to an associate [1622]19 [1791]4,543,996 [2061]2.468,657 [2350],083.772
+[500]Income tax payable
+[498]Provisions [1616]20 [2066]1.310.573 [2334]1426.365
+[497]Total current liabilities [2040]89,632.852 [2309]63.485.416
+[498]Total liabilities [2022]153.323.686 [2294]101.329.646
+[498]TOTAL EQUITY AND LIABILITIES [2023]180.089,632 [2294]141.993.940
+[497]The attached notes on pages from IO to [1184]71 [1239]form an integral part or these consolidated financial statements.
+[500]Ehab Abdo [1347]Wael Hanafy [2058]Tamer Elmahdi
+[499]Director of Financial Affairs [1348]Chief Financial Oflicer [2059]Managin [2236]Director and
+[2059]Chie [2196]e [2252]nive O'icer
+[500]Board or Directors' approval [1753]Lobnn Ililal
+[1753]Chair of the Board of Directors
+[1502]6

@@ -1,0 +1,12 @@
+{
+  "_note": "Trusted market news and issuer-announcement feeds. kind: news | announcement | regulator. 'filter' (optional regex) keeps only matching headlines from broad feeds.",
+  "feeds": [
+    {"id": "enterprise-eg", "publisher": "Enterprise (Egypt)", "market": "EG", "kind": "news", "url": "https://enterpriseam.com/egypt/feed/"},
+    {"id": "dne-business", "publisher": "Daily News Egypt - Business", "market": "EG", "kind": "news", "url": "https://www.dailynewsegypt.com/category/business/feed/", "filter": "(?i)(Egypt|EGX|Cairo|CBE|EGP|Suez|Alexandria|Giza|Sokhna|Egyptian)"},
+    {"id": "thenational-business", "publisher": "The National - Business", "market": "AE", "kind": "news", "url": "https://www.thenationalnews.com/arc/outboundfeeds/rss/category/business/?outputType=xml", "filter": "(?i)(UAE|Abu Dhabi|Dubai|ADX|DFM|Emirat|Saudi|Tadawul|Riyadh|Aramco|Gulf|GCC)"},
+    {"id": "gnews-tadawul", "publisher": "Google News search: Saudi Exchange / Tadawul", "market": "SA", "kind": "news", "url": "https://news.google.com/rss/search?q=Tadawul+OR+%22Saudi+Exchange%22+OR+TASI&hl=en-US&gl=US&ceid=US:en", "aggregator": true},
+    {"id": "cnbc-markets", "publisher": "CNBC - Markets", "market": "US", "kind": "news", "url": "https://www.cnbc.com/id/10001147/device/rss/rss.html"},
+    {"id": "marketwatch-top", "publisher": "MarketWatch - Top Stories", "market": "US", "kind": "news", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories"},
+    {"id": "sec-press", "publisher": "U.S. SEC - Press Releases", "market": "US", "kind": "regulator", "url": "https://www.sec.gov/news/pressreleases.rss"}
+  ]
+}

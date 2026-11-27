@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equity Research – Markets &amp; Financials</title>
+<style>
+
+:root{
+  --bg:#f5f6f8; --surface:#ffffff; --ink:#191919; --ink2:#5c5f66; --ink3:#8a8d93;
+  --line:#e3e5e9; --grid:#eceef1; --accent:#1d2b4f;
+  --stc:#257de0; --mob:#f47230; --pos:#0b7a2a; --neg:#b42318;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+a{color:#1f5fae}
+header.top{background:var(--accent);color:#fff;padding:0 28px;display:flex;align-items:center;gap:28px;height:56px;position:sticky;top:0;z-index:20}
+header.top .brand{font-weight:650;letter-spacing:.2px;font-size:15px}
+header.top .brand small{font-weight:400;opacity:.7;margin-left:8px}
+nav.tabs{display:flex;gap:4px}
+nav.tabs a{color:#cfd6e6;text-decoration:none;padding:8px 14px;border-radius:6px;font-weight:500}
+nav.tabs a:hover{background:rgba(255,255,255,.08);color:#fff}
+nav.tabs a.on{background:rgba(255,255,255,.16);color:#fff}
+header.top .asof{margin-left:auto;font-size:12px;opacity:.75}
+main{max-width:1320px;margin:0 auto;padding:24px 28px 60px}
+h1{font-size:22px;margin:0 0 4px;font-weight:650}
+h2{font-size:16px;margin:0 0 12px;font-weight:650}
+h3{font-size:13px;margin:0 0 8px;font-weight:650;text-transform:uppercase;letter-spacing:.5px;color:var(--ink2)}
+.sub{color:var(--ink2);margin:0 0 20px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+.grid{display:grid;gap:16px}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g2{grid-template-columns:1fr 1fr}
+.mt{margin-top:16px}
+.kpi .q{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink2);font-weight:600}
+.kpi .a{font-size:22px;font-weight:650;margin:6px 0 10px;display:flex;align-items:center;gap:8px}
+.kpi table{width:100%}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}
+.dot.stc{background:var(--stc)} .dot.mobily{background:var(--mob)}
+table.t{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+table.t th,table.t td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.t th:first-child,table.t td:first-child{text-align:left;white-space:normal}
+table.t thead th{font-size:12px;color:var(--ink2);font-weight:600;border-bottom:1px solid #cfd3da;background:#fafbfc}
+table.t tr.derived td{color:#2c3e66;background:#f8f9fc}
+table.t tr.memo td{color:var(--ink2);font-size:12.5px}
+table.t tr.sep td{border-top:2px solid #d5d9e0}
+table.t td.na{color:var(--ink3)}
+.kpi table.t td{padding:5px 4px}
+.co-card{cursor:pointer;transition:box-shadow .15s,border-color .15s;position:relative}
+.co-card:hover{border-color:#b9c3d6;box-shadow:0 2px 10px rgba(20,30,60,.08)}
+.co-card .open{position:absolute;right:18px;top:18px;font-size:12px;color:#1f5fae;font-weight:600}
+.co-head{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+.co-head .nm{font-size:19px;font-weight:650}
+.co-head .tk{color:var(--ink2);font-size:12px}
+.px{font-size:13px;color:var(--ink2);margin-bottom:12px}
+.px b{color:var(--ink);font-size:17px}
+.obs{margin:0;padding:0;list-style:none;counter-reset:o}
+.obs li{padding:10px 0 10px 34px;position:relative;border-bottom:1px solid var(--line)}
+.obs li:last-child{border-bottom:0}
+.obs li:before{counter-increment:o;content:counter(o);position:absolute;left:0;top:10px;width:22px;height:22px;border-radius:50%;background:#e8ecf5;color:var(--accent);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}
+.obs b{font-weight:650}
+.pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:#eef1f6;color:#3a4660;font-weight:600;margin-right:6px}
+.pill.warn{background:#fff3e0;color:#8a4b00}
+.pill.ok{background:#e7f5ec;color:#0b5c22}
+.note{font-size:12.5px;color:var(--ink2)}
+.foot{font-size:12px;color:var(--ink2);margin-top:8px}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid #cfd3da;border-radius:7px;overflow:hidden;background:#fff}
+.seg button{border:0;background:transparent;padding:6px 11px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--ink2);border-right:1px solid #e3e5e9}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--accent);color:#fff}
+.ctrl label{font-size:12.5px;color:var(--ink2)}
+.ctrl input[type=date]{font:inherit;font-size:12.5px;padding:4px 6px;border:1px solid #cfd3da;border-radius:6px}
+.chart{position:relative}
+.chart svg{display:block;width:100%;overflow:visible}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid #cfd3da;border-radius:6px;padding:7px 9px;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.12);white-space:nowrap;display:none;z-index:5;font-variant-numeric:tabular-nums}
+.tip .h{font-weight:650;margin-bottom:3px}
+.legend{display:flex;gap:16px;font-size:12.5px;color:var(--ink2);margin-bottom:6px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px}
+.statrow{display:flex;gap:24px;margin-top:10px;font-size:13px;flex-wrap:wrap}
+.statrow div b{font-variant-numeric:tabular-nums}
+details{margin-top:10px}
+summary{cursor:pointer;color:#1f5fae;font-weight:600;font-size:13px}
+.calc{font-family:var(--mono);font-size:12px;background:#f7f8fa;border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-top:8px;line-height:1.7;white-space:pre-wrap}
+.src li{margin-bottom:6px;font-size:12.5px}
+.src code{font-family:var(--mono);font-size:11.5px;background:#eef1f6;padding:1px 5px;border-radius:4px;margin-right:4px}
+.coverage td,.coverage th{font-size:12.5px;white-space:normal!important;text-align:left!important;vertical-align:top}
+.coverage td:first-child{width:200px;font-weight:600}
+.bc{font-size:12.5px;color:var(--ink2);margin-bottom:10px}
+.bc a{text-decoration:none}
+.defs dt{font-weight:650;font-size:12.5px;margin-top:8px}
+.defs dd{margin:2px 0 0;font-size:12.5px;color:var(--ink2)}
+.up{color:var(--pos)} .dn{color:var(--neg)}
+
+header.top{gap:20px}
+nav.tabs a{padding:8px 12px}
+.pill.bad{background:#fde8e8;color:#9b1c1c}
+.pill.muted{background:#f0f1f3;color:#6b6f76}
+.mk-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.mk-card{cursor:pointer}
+.mk-card:hover{border-color:#b9c3d6;box-shadow:0 2px 10px rgba(20,30,60,.08)}
+.mk-card h2{display:flex;align-items:center;gap:10px}
+.mk-card h2 .cc{font-size:11px;font-weight:700;background:#e8ecf5;color:#1d2b4f;border-radius:4px;padding:2px 6px;letter-spacing:.5px}
+table.t td.l, table.t th.l{text-align:left}
+table.t td.wrap{white-space:normal}
+.vt td{font-size:12.5px}
+.search{width:100%;font:inherit;padding:9px 12px;border:1px solid #cfd3da;border-radius:8px;background:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{border:1px solid #cfd3da;background:#fff;border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer;color:#3a4660}
+.chip.on{background:#1d2b4f;color:#fff;border-color:#1d2b4f}
+tr.click{cursor:pointer}
+tr.click:hover td{background:#f3f6fb}
+.ar{font-family:"Segoe UI",Tahoma,Arial,sans-serif;direction:rtl;unicode-bidi:isolate;color:#5c5f66;font-size:12.5px}
+.states{display:flex;gap:10px;margin:12px 0 16px;flex-wrap:wrap}
+.state{flex:1;min-width:220px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff}
+.state .n{font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.4px}
+.state.yes{border-color:#9fd3b1;background:#f3fbf6}.state.yes .n{color:#0b5c22}
+.state.no{background:#fafafa}.state.no .n{color:#8a8d93}
+.state .d{font-size:12.5px;color:var(--ink2);margin-top:4px}
+td.val{cursor:pointer;color:#14306b}
+td.val:hover{background:#eef3ff;text-decoration:underline}
+td.val.sel{background:#dfe8fb}
+.detail{border:1px solid #c9d6ef;background:#f7f9fe;border-radius:10px;padding:14px 16px;margin-top:12px;font-size:13px}
+.detail dl{display:grid;grid-template-columns:190px 1fr;gap:4px 12px;margin:0}
+.detail dt{color:var(--ink2)}
+.detail dd{margin:0}
+.btn{display:inline-block;background:#1d2b4f;color:#fff;text-decoration:none;border-radius:7px;padding:6px 12px;font-size:12.5px;font-weight:600}
+.btn.sec{background:#fff;color:#1d2b4f;border:1px solid #1d2b4f}
+.howto{background:#fffaf0;border:1px solid #f0dcb0;border-radius:10px;padding:10px 14px;font-size:12.5px;color:#5b4a1f}
+select{font:inherit;padding:6px 8px;border:1px solid #cfd3da;border-radius:6px;background:#fff}
+.kv{font-size:12.5px;color:var(--ink2)}
+.kv b{color:var(--ink)}
+.small{font-size:12px}
+.mono{font-family:var(--mono);font-size:11.5px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Equity Research<small>Egypt · Saudi Arabia · UAE · USA</small></div>
+  <nav class="tabs" id="nav">
+    <a href="#markets" data-r="markets">Markets</a>
+    <a href="#compare" data-r="compare">Compare</a>
+    <a href="#runs" data-r="runs">Refresh log</a>
+    <a href="#saved/overview" data-r="saved">Saved stc–Mobily analysis</a>
+  </nav>
+  <div class="asof" id="asof"></div>
+</header>
+<main id="app"></main>
+<div class="tip" id="tip"></div>
+<script>
+const D = /*__DATA__*/null;
+const SNAP = /*__SNAP__*/null;
+</script>
+<script>
+"use strict";
+/* ===================== original stc–Mobily analysis (saved snapshot, unchanged logic) ===================== */
+function LegacyFactory(FIN, PX){
+
+
+const YRS = FIN.years, CO = FIN.companies, KEYS = ["stc","mobily"];
+const PXK = {stc:"stc", mobily:"mob"};
+const COLOR = {stc:"#257de0", mobily:"#f47230"};
+
+/* ---------- formatting ---------- */
+const nf0 = new Intl.NumberFormat("en-US",{maximumFractionDigits:0});
+const nf1 = new Intl.NumberFormat("en-US",{minimumFractionDigits:1,maximumFractionDigits:1});
+const nf2 = new Intl.NumberFormat("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+const m = k => k==null ? null : k/1000;                       // SAR '000 -> SAR m
+const fm = k => k==null ? "n/a" : nf0.format(m(k));            // SAR m, no decimals
+const fbn = k => nf1.format(k/1e6);                            // SAR bn
+const pct = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x*100).toFixed(d)+"%";
+const spct = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x>=0?"+":"")+(x*100).toFixed(d)+"%";
+const spp = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x>=0?"+":"")+(x*100).toFixed(d)+" pp";
+const fdate = s => { const d=new Date(s+"T00:00:00Z"); return d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}); };
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+
+/* ---------- derived metrics (single source of truth) ---------- */
+function F(k,y){ return CO[k].fy[y]; }
+function D(k,y){
+  const f=F(k,y), p=CO[k].fy[y-1];
+  const fcf = (f.cfo!=null && f.capex!=null) ? f.cfo - f.capex : null;
+  return {
+    growth: p ? f.rev/p.rev - 1 : null,
+    opm: f.op/f.rev,
+    opmPrev: p ? p.op/p.rev : null,
+    fcf, fcfm: fcf!=null ? fcf/f.rev : null,
+    cfoConv: f.cfo/f.rev, capexInt: f.capex/f.rev,
+    opGrowth: p ? f.op/p.op - 1 : null
+  };
+}
+const cagr = (k,a,b) => Math.pow(F(k,b).rev/F(k,a).rev, 1/(b-a)) - 1;
+
+/* ---------- price helpers ---------- */
+function series(k, basis){ const p=PX[PXK[k]]; return p.d.map((d,i)=>[d, basis==="adj"?p.a[i]:p.c[i]]); }
+function lastPx(k){ const p=PX[PXK[k]], n=p.d.length-1; return {d:p.d[n], c:p.c[n]}; }
+function pxOn(k, date, basis){ const p=PX[PXK[k]]; let i=p.d.length-1; while(i>0 && p.d[i]>date) i--; return {d:p.d[i], v: basis==="adj"?p.a[i]:p.c[i]}; }
+function addDays(iso, n){ const d=new Date(iso+"T00:00:00Z"); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+function addMonths(iso, n){ const d=new Date(iso+"T00:00:00Z"); d.setUTCMonth(d.getUTCMonth()+n); return d.toISOString().slice(0,10); }
+function ttmDiv(k){ const end=lastPx(k).d, start=addMonths(end,-12); return PX[PXK[k]].div.filter(([d])=>d>start && d<=end).reduce((t,[,a])=>t+a,0); }
+function val(k){
+  const c=CO[k], L=lastPx(k), mcap=L.c*c.sharesM; // SAR m
+  const f=F(k,2025), d=D(k,2025);
+  return {price:L.c, date:L.d, mcap, pe:L.c/c.eps2025, fcfy:m(d.fcf)/mcap, dy:ttmDiv(k)/L.c, ttmDiv:ttmDiv(k)};
+}
+
+/* ---------- tooltip ---------- */
+const TIP = document.getElementById("tip");
+function showTip(html, x, y){ TIP.innerHTML=html; TIP.style.display="block";
+  const w=TIP.offsetWidth, h=TIP.offsetHeight, vw=document.documentElement.clientWidth;
+  let lx=x+14, ly=y-h-10; if(lx+w>vw-8) lx=x-w-14; if(ly<window.scrollY+60) ly=y+14;
+  TIP.style.left=lx+"px"; TIP.style.top=ly+"px"; }
+function hideTip(){ TIP.style.display="none"; }
+
+/* ---------- SVG helpers ---------- */
+const NS="http://www.w3.org/2000/svg";
+function el(tag, attrs, parent){ const e=document.createElementNS(NS,tag); for(const a in attrs) e.setAttribute(a,attrs[a]); if(parent) parent.appendChild(e); return e; }
+function niceTicks(lo, hi, n){
+  const span=hi-lo||1, step0=span/n, mag=Math.pow(10,Math.floor(Math.log10(step0)));
+  const step=[1,2,2.5,5,10].map(s=>s*mag).find(s=>span/s<=n)||10*mag;
+  const t=[]; for(let v=Math.ceil(lo/step)*step; v<=hi+1e-9; v+=step) t.push(+v.toFixed(10)); return t;
+}
+
+/* Line chart: series=[{key,name,color,pts:[[iso,v],...]}] ; options {fmt, baseLine, height} */
+function lineChart(host, S, o={}){
+  host.innerHTML=""; const W=host.clientWidth||900, H=o.height||300, ml=56, mr=78, mt=12, mb=28;
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,height:H,role:"img","aria-label":o.label||"line chart"},host);
+  const all=S.flatMap(s=>s.pts.map(p=>p[1])); if(!all.length){ host.innerHTML='<p class="note">No data in the selected range.</p>'; return; }
+  let lo=Math.min(...all), hi=Math.max(...all); if(o.baseLine!=null){lo=Math.min(lo,o.baseLine);hi=Math.max(hi,o.baseLine);} const pad=(hi-lo)*0.06||1; lo-=pad; hi+=pad;
+  const dates=S[0].pts.map(p=>p[0]); const padT=(o.xPadDays||0)*864e5; const t0=Date.parse(dates[0])-padT, t1=(Date.parse(dates[dates.length-1])||t0+1)+padT;
+  const X=iso=>ml+(Date.parse(iso)-t0)/((t1-t0)||1)*(W-ml-mr), Y=v=>mt+(hi-v)/(hi-lo)*(H-mt-mb);
+  const yt=niceTicks(lo,hi,5);
+  yt.forEach(v=>{ el("line",{x1:ml,x2:W-mr,y1:Y(v),y2:Y(v),stroke:"#eceef1"},svg); const t=el("text",{x:ml-8,y:Y(v)+4,"text-anchor":"end","font-size":11,fill:"#8a8d93"},svg); t.textContent=o.fmt?o.fmt(v):v; });
+  if(o.baseLine!=null){ el("line",{x1:ml,x2:W-mr,y1:Y(o.baseLine),y2:Y(o.baseLine),stroke:"#9aa0a8","stroke-dasharray":"3 3"},svg); }
+  // x ticks
+  const spanDays=(t1-t0)/864e5; const xt=[]; let cur=new Date(t0); cur.setUTCDate(1);
+  const stepM = spanDays>900?6: spanDays>400?3: spanDays>150?1: 0;
+  if(stepM){ cur.setUTCMonth(Math.ceil(cur.getUTCMonth()/stepM)*stepM); while(cur.getTime()<=t1){ if(cur.getTime()>=t0) xt.push(cur.toISOString().slice(0,10)); cur.setUTCMonth(cur.getUTCMonth()+stepM);} }
+  else { const n=6; for(let i=0;i<n;i++){ xt.push(dates[Math.round(i*(dates.length-1)/(n-1))]); } }
+  if(o.xTicks){ xt.length=0; o.xTicks.forEach(([d])=>xt.push(d)); }
+  xt.forEach(d=>{ const x=X(d); el("line",{x1:x,x2:x,y1:H-mb,y2:H-mb+4,stroke:"#b5b9c0"},svg); const t=el("text",{x,y:H-mb+17,"text-anchor":"middle","font-size":11,fill:"#8a8d93"},svg);
+    const dt=new Date(d+"T00:00:00Z"); t.textContent = o.xTicks ? o.xTicks.find(q=>q[0]===d)[1] : stepM? dt.toLocaleDateString("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}) : dt.toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"UTC"}); });
+  el("line",{x1:ml,x2:W-mr,y1:H-mb,y2:H-mb,stroke:"#b5b9c0"},svg);
+  // lines + end labels
+  const ends=[];
+  S.forEach(s=>{ const d=s.pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+","+Y(p[1]).toFixed(1)).join(""); el("path",{d,fill:"none",stroke:s.color,"stroke-width":2,"stroke-linejoin":"round"},svg);
+    if(o.markers) s.pts.forEach(p=>{ el("circle",{cx:X(p[0]),cy:Y(p[1]),r:4,fill:s.color,stroke:"#fff","stroke-width":2},svg); const t=el("text",{x:X(p[0]),y:Y(p[1])-9,"text-anchor":"middle","font-size":10.5,fill:"#3d4048"},svg); t.textContent=o.fmt(p[1]); });
+    const lp=s.pts[s.pts.length-1]; ends.push({s,y:Y(lp[1]),x:X(lp[0]),v:lp[1]}); });
+  ends.sort((a,b)=>a.y-b.y); for(let i=1;i<ends.length;i++) if(ends[i].y-ends[i-1].y<26) ends[i].y=ends[i-1].y+26;
+  ends.forEach(e=>{ el("circle",{cx:e.x,cy:Y(e.v),r:4,fill:e.s.color,stroke:"#fff","stroke-width":2},svg);
+    const t=el("text",{x:e.x+10,y:o.markers?e.y+4:e.y-2,"font-size":12,"font-weight":600,fill:"#191919"},svg); t.textContent=e.s.name;
+    if(!o.markers){ const t2=el("text",{x:e.x+8,y:e.y+12,"font-size":11.5,fill:"#5c5f66"},svg); t2.textContent=o.fmt?o.fmt(e.v):e.v; } });
+  // hover
+  const cross=el("line",{y1:mt,y2:H-mb,stroke:"#9aa0a8","stroke-width":1,visibility:"hidden"},svg);
+  const dots=S.map(s=>el("circle",{r:4.5,fill:s.color,stroke:"#fff","stroke-width":2,visibility:"hidden"},svg));
+  const ov=el("rect",{x:ml,y:mt,width:W-ml-mr,height:H-mt-mb,fill:"transparent"},svg);
+  ov.addEventListener("mousemove",ev=>{ const r=svg.getBoundingClientRect(), sx=(ev.clientX-r.left)*W/r.width;
+    const tt=t0+(sx-ml)/(W-ml-mr)*(t1-t0); let lo2=0,hi2=dates.length-1; while(hi2-lo2>1){const mid=(lo2+hi2)>>1; if(Date.parse(dates[mid])<tt) lo2=mid; else hi2=mid;}
+    const i=(Math.abs(Date.parse(dates[lo2])-tt)<Math.abs(Date.parse(dates[hi2])-tt))?lo2:hi2; const d=dates[i], x=X(d);
+    cross.setAttribute("x1",x);cross.setAttribute("x2",x);cross.setAttribute("visibility","visible");
+    let h=`<div class="h">${fdate(d)}</div>`;
+    S.forEach((s,j)=>{ const p=s.pts[i]; if(!p) return; dots[j].setAttribute("cx",X(p[0]));dots[j].setAttribute("cy",Y(p[1]));dots[j].setAttribute("visibility","visible");
+      h+=`<div><span class="dot" style="background:${s.color}"></span> ${esc(s.name)}: <b>${o.fmt?o.fmt(p[1]):p[1]}</b>${o.tipExtra?o.tipExtra(s,i):""}</div>`; });
+    showTip(h, ev.pageX, ev.pageY); });
+  ov.addEventListener("mouseleave",()=>{ cross.setAttribute("visibility","hidden"); dots.forEach(d=>d.setAttribute("visibility","hidden")); hideTip(); });
+}
+
+/* Grouped bar chart: cats=[...], S=[{name,color,vals:[...]}], o={fmt,height} */
+function barChart(host, cats, S, o={}){
+  host.innerHTML=""; const W=host.clientWidth||600, H=o.height||260, ml=56, mr=12, mt=22, mb=28;
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,height:H,role:"img","aria-label":o.label||"bar chart"},host);
+  const all=S.flatMap(s=>s.vals).filter(v=>v!=null); let lo=Math.min(0,...all), hi=Math.max(0,...all); hi+= (hi-lo)*0.1;
+  const Y=v=>mt+(hi-v)/(hi-lo)*(H-mt-mb); const yt=niceTicks(lo,hi,5);
+  yt.forEach(v=>{ el("line",{x1:ml,x2:W-mr,y1:Y(v),y2:Y(v),stroke:"#eceef1"},svg); const t=el("text",{x:ml-8,y:Y(v)+4,"text-anchor":"end","font-size":11,fill:"#8a8d93"},svg); t.textContent=o.axisFmt?o.axisFmt(v):o.fmt(v); });
+  const gw=(W-ml-mr)/cats.length, bw=Math.min(46,(gw*0.62)/S.length), gap=2;
+  cats.forEach((c,ci)=>{ const gx=ml+gw*ci+gw/2, tot=S.length*bw+(S.length-1)*gap;
+    const t=el("text",{x:gx,y:H-mb+17,"text-anchor":"middle","font-size":12,fill:"#5c5f66"},svg); t.textContent=c;
+    S.forEach((s,si)=>{ const v=s.vals[ci]; const x=gx-tot/2+si*(bw+gap);
+      if(v==null){ const tx=el("text",{x:x+bw/2,y:Y(0)-4,"text-anchor":"middle","font-size":10,fill:"#8a8d93"},svg); tx.textContent="n/a"; return; }
+      const y0=Y(0), y1=Y(v), top=Math.min(y0,y1), h=Math.max(1,Math.abs(y1-y0)), r=Math.min(4,h/2);
+      const d= v>=0 ? `M${x},${y0}V${top+r}Q${x},${top} ${x+r},${top}H${x+bw-r}Q${x+bw},${top} ${x+bw},${top+r}V${y0}Z`
+                    : `M${x},${y0}V${top+h-r}Q${x},${top+h} ${x+r},${top+h}H${x+bw-r}Q${x+bw},${top+h} ${x+bw},${top+h-r}V${y0}Z`;
+      const b=el("path",{d,fill:s.color},svg);
+      if(o.labels!==false){ const lt=el("text",{x:x+bw/2,y:(v>=0?top-5:top+h+12),"text-anchor":"middle","font-size":10.5,fill:"#3d4048"},svg); lt.textContent=o.fmt(v); }
+      const hit=el("rect",{x:x-gap,y:mt,width:bw+gap*2,height:H-mt-mb,fill:"transparent"},svg);
+      hit.addEventListener("mousemove",ev=>{ b.setAttribute("opacity",.85); showTip(`<div class="h">${esc(s.name)} · ${esc(c)}</div>${o.tip?o.tip(s,ci):o.fmt(v)}`,ev.pageX,ev.pageY); });
+      hit.addEventListener("mouseleave",()=>{ b.setAttribute("opacity",1); hideTip(); });
+    }); });
+  el("line",{x1:ml,x2:W-mr,y1:Y(0),y2:Y(0),stroke:"#9aa0a8"},svg);
+}
+function legend(keys){ return `<div class="legend">${keys.map(k=>`<span><i style="background:${COLOR[k]}"></i>${CO[k].name}</span>`).join("")}</div>`; }
+
+/* ---------- range controls (shared) ---------- */
+const RANGES=[["1M",1],["3M",3],["6M",6],["YTD","ytd"],["1Y",12],["2Y",24],["All","all"]];
+function rangeStart(key, end, first){ if(key==="all") return first; if(key==="ytd") return end.slice(0,4)+"-01-01"; return addMonths(end,-key); }
+function rangeCtrl(id, state){
+  return `<div class="ctrl" id="${id}">
+    <div class="seg" data-g="range">${RANGES.map(([l,v])=>`<button data-v="${v}" class="${String(state.range)===String(v)?"on":""}">${l}</button>`).join("")}</div>
+    <label>From <input type="date" data-f="from" value="${state.from}" min="${state.min}" max="${state.max}"></label>
+    <label>To <input type="date" data-f="to" value="${state.to}" min="${state.min}" max="${state.max}"></label>
+    <div class="seg" data-g="basis" style="margin-left:auto">
+      <button data-v="raw" class="${state.basis==="raw"?"on":""}" title="Unadjusted daily closing prices">Raw close</button>
+      <button data-v="adj" class="${state.basis==="adj"?"on":""}" title="Closes adjusted for cash dividends (multiplicative, ex-date)">Dividend-adjusted</button>
+    </div></div>`;
+}
+function bindRange(id, state, redraw){
+  const root=document.getElementById(id);
+  root.querySelectorAll('[data-g="range"] button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; state.range=v; state.to=state.max; state.from=rangeStart(isNaN(+v)?v:+v, state.max, state.min); if(state.from<state.min) state.from=state.min; sync(); redraw(); });
+  root.querySelectorAll('[data-g="basis"] button').forEach(b=>b.onclick=()=>{ state.basis=b.dataset.v; sync(); redraw(); });
+  root.querySelectorAll("input[type=date]").forEach(inp=>inp.onchange=()=>{ if(!inp.value) return; state[inp.dataset.f]=inp.value; if(state.from>state.to){ const t=state.from; state.from=state.to; state.to=t; } state.range="custom"; sync(); redraw(); });
+  function sync(){ root.querySelectorAll('[data-g="range"] button').forEach(b=>b.classList.toggle("on",b.dataset.v===String(state.range)));
+    root.querySelectorAll('[data-g="basis"] button').forEach(b=>b.classList.toggle("on",b.dataset.v===state.basis));
+    root.querySelector('[data-f="from"]').value=state.from; root.querySelector('[data-f="to"]').value=state.to; }
+}
+const BASIS_LABEL={raw:"Raw daily closes (price return; dividends not included)", adj:"Dividend-adjusted closes (cash dividends reinvested on ex-date, approximating total return before costs and taxes)"};
+
+/* ---------- views ---------- */
+const app=document.getElementById("app");
+function setNav(r){ window.__setNav && window.__setNav("saved"); }
+
+function viewOverview(){
+  setNav("overview");
+  const s=F("stc",2025), mo=F("mobily",2025), ds=D("stc",2025), dm=D("mobily",2025);
+  const ratio=s.rev/mo.rev, mDiff=dm.opm-ds.opm, fcfRatio=ds.fcf/dm.fcf;
+  const larger = s.rev>mo.rev ? "stc" : "mobily", higherM = dm.opm>ds.opm ? "mobily":"stc";
+  const vs=val("stc"), vm=val("mobily");
+  const row=(lbl,a,b)=>`<tr><td>${lbl}</td><td><span class="dot stc"></span> ${a}</td><td><span class="dot mobily"></span> ${b}</td></tr>`;
+  app.innerHTML=`
+  <h1>stc vs Mobily — overview</h1>
+  <p class="sub">Financial period: fiscal years ended 31 December 2023–2025 (annual, consolidated, audited). Headline year FY2025. Currency SAR; figures in SAR million unless stated.
+  Share prices: last close ${fdate(vs.date)} (Tadawul; source Yahoo Finance).</p>
+
+  <div class="grid g3">
+    <div class="card kpi"><div class="q">Which company is larger?</div>
+      <div class="a"><span class="dot ${larger}"></span>${CO[larger].name} — ${nf1.format(ratio)}× Mobily's revenue</div>
+      <table class="t"><thead><tr><th>FY2025</th><th>stc</th><th>Mobily</th></tr></thead><tbody>
+      <tr><td>Revenue (SAR m)</td><td>${fm(s.rev)}</td><td>${fm(mo.rev)}</td></tr>
+      <tr><td>Operating profit</td><td>${fm(s.op)}</td><td>${fm(mo.op)}</td></tr>
+      <tr><td>Market cap (SAR bn)*</td><td>${nf1.format(vs.mcap/1000)}</td><td>${nf1.format(vm.mcap/1000)}</td></tr></tbody></table></div>
+    <div class="card kpi"><div class="q">Which has the higher operating margin?</div>
+      <div class="a"><span class="dot ${higherM}"></span>${CO[higherM].name} — by ${(Math.abs(mDiff)*100).toFixed(1)} pp</div>
+      <table class="t"><thead><tr><th>Operating margin</th><th>stc</th><th>Mobily</th></tr></thead><tbody>
+      ${YRS.map(y=>`<tr><td>FY${y}</td><td>${pct(D("stc",y).opm)}</td><td>${pct(D("mobily",y).opm)}</td></tr>`).join("")}
+      <tr class="memo"><td>Change FY23→FY25</td><td>${spp(ds.opm-D("stc",2023).opm)}</td><td>${spp(dm.opm-D("mobily",2023).opm)}</td></tr></tbody></table></div>
+    <div class="card kpi"><div class="q">How does cash generation compare?</div>
+      <div class="a">stc ${nf1.format(fcfRatio)}× the FCF; Mobily ${nf1.format(dm.fcfm/ds.fcfm)}× the FCF margin</div>
+      <table class="t"><thead><tr><th>FY2025 (SAR m)</th><th>stc</th><th>Mobily</th></tr></thead><tbody>
+      <tr><td>Operating cash flow</td><td>${fm(s.cfo)}</td><td>${fm(mo.cfo)}</td></tr>
+      <tr><td>Capex (cash)</td><td>${fm(s.capex)}</td><td>${fm(mo.capex)}</td></tr>
+      <tr><td><b>Free cash flow</b></td><td><b>${fm(ds.fcf)}</b></td><td><b>${fm(dm.fcf)}</b></td></tr>
+      <tr><td>FCF margin</td><td>${pct(ds.fcfm)}</td><td>${pct(dm.fcfm)}</td></tr></tbody></table></div>
+  </div>
+  <p class="foot">*Market cap = last close × issued shares (stc ${nf0.format(CO.stc.sharesM)}m, Mobily ${nf0.format(CO.mobily.sharesM)}m). Indicative only: treasury shares not deducted. FCF = operating cash flow − cash capex (property &amp; equipment + intangibles${""}), before lease payments. See Compare → Definitions.</p>
+
+  <div class="grid g2 mt">
+    ${KEYS.map(k=>{ const c=CO[k], f=F(k,2025), d=D(k,2025), v=val(k); const y1=pxOn(k,addMonths(v.date,-12),"raw"), y1a=pxOn(k,addMonths(v.date,-12),"adj");
+      const r1=v.price/y1.v-1, r1a=v.price/y1a.v-1;
+      return `<div class="card co-card" data-go="saved/company/${k}" tabindex="0" role="link" aria-label="Open ${c.name} company page">
+      <span class="open">Open company page →</span>
+      <div class="co-head"><span class="dot ${k}"></span><span class="nm">${c.name}</span><span class="tk">${c.legal} · Tadawul ${c.ticker}</span></div>
+      <div class="px">Last close <b>SAR ${nf2.format(v.price)}</b> on ${fdate(v.date)} · 12-month change: price <span class="${r1>=0?"up":"dn"}">${spct(r1)}</span>, dividend-adjusted <span class="${r1a>=0?"up":"dn"}">${spct(r1a)}</span></div>
+      <table class="t"><thead><tr><th>SAR m</th>${YRS.map(y=>`<th>FY${y}</th>`).join("")}</tr></thead><tbody>
+        <tr><td>Revenue</td>${YRS.map(y=>`<td>${fm(F(k,y).rev)}</td>`).join("")}</tr>
+        <tr class="derived"><td>Revenue growth</td>${YRS.map(y=>`<td class="${D(k,y).growth==null?"na":""}">${D(k,y).growth==null?"—":spct(D(k,y).growth)}</td>`).join("")}</tr>
+        <tr><td>Operating profit</td>${YRS.map(y=>`<td>${fm(F(k,y).op)}</td>`).join("")}</tr>
+        <tr class="derived"><td>Operating margin</td>${YRS.map(y=>`<td>${pct(D(k,y).opm)}</td>`).join("")}</tr>
+        <tr><td>Free cash flow</td>${YRS.map(y=>`<td>${fm(D(k,y).fcf)}</td>`).join("")}</tr>
+      </tbody></table>
+      <div class="statrow"><div>P/E (FY25 EPS) <b>${nf1.format(v.pe)}×</b></div><div>FCF yield <b>${pct(v.fcfy)}</b></div><div>Trailing 12m dividend yield <b>${pct(v.dy)}</b></div></div>
+      </div>`; }).join("")}
+  </div>
+
+  <div class="card mt">
+    <h2>Three observations</h2>
+    <ol class="obs">
+      <li><b>stc is about four times Mobily's size, but Mobily is growing faster.</b> FY2025 revenue was SAR ${fm(s.rev)}m for stc against ${fm(mo.rev)}m for Mobily (${nf2.format(ratio)}×).
+        Revenue growth was ${spct(ds.growth)} for stc against ${spct(dm.growth)} for Mobily in FY2025. The FY2023–25 compound rate was ${pct(cagr("stc",2023,2025))} for stc and ${pct(cagr("mobily",2023,2025))} for Mobily.</li>
+      <li><b>Mobily now earns the higher operating margin.</b> Its margin rose from ${pct(D("mobily",2023).opm)} in FY2023 to ${pct(dm.opm)} in FY2025 (${spp(dm.opm-D("mobily",2023).opm)}).
+        stc's moved from ${pct(D("stc",2023).opm)} to ${pct(ds.opm)} (${spp(ds.opm-D("stc",2023).opm)}). stc's operating profit was flat in FY2025 (${spct(ds.opGrowth)}), while Mobily's grew ${pct(dm.opGrowth)}.</li>
+      <li><b>stc generates more free cash in absolute terms; Mobily converts more of each riyal of revenue into cash.</b> FY2025 FCF was SAR ${fm(ds.fcf)}m for stc and ${fm(dm.fcf)}m for Mobily, so stc produced ${nf1.format(fcfRatio)}× the cash.
+        FCF margins were ${pct(ds.fcfm)} and ${pct(dm.fcfm)}. stc's FCF has fallen from ${fm(D("stc",2023).fcf)}m in FY2023 as OCF declined (FY2023–24 OCF includes discontinued operations) and capex rose.
+        Mobily's FY2025 cash capex rose ${pct(F("mobily",2025).capex/F("mobily",2024).capex-1)}, and its company-reported CAPEX including spectrum was SAR ${fm(F("mobily",2025).capexReported)}m.</li>
+    </ol>
+  </div>
+
+  <div class="card mt">
+    <h2>Coverage &amp; data status</h2>
+    <table class="t coverage"><thead><tr><th>Item</th><th>stc</th><th>Mobily</th></tr></thead><tbody>
+      <tr><td>Annual consolidated financials</td><td><span class="pill ok">FY2023–FY2025</span>FY2023 re-presented; FY2024 reclassified</td><td><span class="pill ok">FY2023–FY2025</span>FY2023 restated (Note 44)</td></tr>
+      <tr><td>Capex definition</td><td>Cash: PP&amp;E + intangibles + investment property</td><td>Cash: PP&amp;E + intangibles</td></tr>
+      <tr><td>FY2025 capex precision</td><td><span class="pill warn">SAR m (IR release)</span></td><td><span class="pill ok">SAR '000 (audited FS)</span></td></tr>
+      <tr><td>Daily price history</td><td><span class="pill ok">${fdate(PX.stc.d[0])} – ${fdate(lastPx("stc").d)}</span>${PX.stc.d.length} sessions</td><td><span class="pill ok">${fdate(PX.mob.d[0])} – ${fdate(lastPx("mobily").d)}</span>${PX.mob.d.length} sessions</td></tr>
+      <tr><td>Price source</td><td colspan="2">Yahoo Finance daily chart data (7010.SR / 7020.SR), retrieved ${fdate(FIN.asOf)}. This is a third-party aggregator, not the Saudi Exchange. Dividend-adjusted series computed here from Yahoo dividend events and matched to Yahoo's adjusted close at six test dates. No session for 25 Nov 2026 was returned, and the 26 Nov session was still open and is excluded.</td></tr>
+      <tr><td>Not yet covered</td><td colspan="2">Interim (2026) results, balance-sheet and leverage metrics, segment data, EV-based multiples, analyst estimates.</td></tr>
+    </tbody></table>
+  </div>`;
+  app.querySelectorAll("[data-go]").forEach(c=>{ c.onclick=()=>location.hash=c.dataset.go; c.onkeydown=e=>{ if(e.key==="Enter") location.hash=c.dataset.go; }; });
+}
+
+function finTable(k){
+  const c=CO[k]; const R=c.restated||{}; const mark=y=>R[y]?` <sup title="${esc(R[y])}">†</sup>`:"";
+  const r=(lbl,fn,cls="")=>`<tr class="${cls}"><td>${lbl}</td>${YRS.map(y=>{const v=fn(y);return `<td class="${v==="—"||v==="n/a"?"na":""}">${v}</td>`;}).join("")}</tr>`;
+  let h=`<table class="t"><thead><tr><th>SAR million · FY ended 31 Dec</th>${YRS.map(y=>`<th>FY${y}${mark(y)}</th>`).join("")}</tr></thead><tbody>`;
+  h+=r("Revenue",y=>fm(F(k,y).rev));
+  h+=r("Revenue growth (YoY, %)",y=>D(k,y).growth==null?"—":spct(D(k,y).growth),"derived");
+  h+=r("Gross profit (memo)",y=>fm(F(k,y).gp),"memo");
+  h+=r("Operating profit",y=>fm(F(k,y).op),"sep");
+  h+=r("Operating margin (%)",y=>pct(D(k,y).opm),"derived");
+  h+=r("Operating margin change (pp)",y=>D(k,y).opmPrev==null?"—":spp(D(k,y).opm-D(k,y).opmPrev),"derived");
+  h+=r(k==="stc"?"Profit attributable to owners of the parent":"Net profit attributable to shareholders",y=>fm(F(k,y).npOwners),"sep");
+  if(k==="stc"){ h+=r("of which: net profit from discontinued ops (memo)",y=>fm(F(k,y).npDisc),"memo"); h+=r("Net profit from continuing ops, incl. NCI (memo)",y=>fm(F(k,y).npCont),"memo"); }
+  h+=r("Operating cash flow",y=>fm(F(k,y).cfo),"sep");
+  h+=r("Capital expenditure (cash)",y=>"("+fm(F(k,y).capex)+")"+(F(k,y).capexPrecision==="m"?"<sup title='SAR-million precision from IR release'>‡</sup>":""));
+  h+=r("Free cash flow",y=>fm(D(k,y).fcf),"derived");
+  h+=r("FCF margin (% of revenue)",y=>pct(D(k,y).fcfm),"derived");
+  h+=r("Capex intensity (% of revenue)",y=>pct(D(k,y).capexInt),"derived");
+  if(k==="mobily") h+=r("Company-reported CAPEX incl. spectrum (memo)",y=>fm(F(k,y).capexReported),"memo");
+  h+=`</tbody></table>`;
+  return h;
+}
+function calcText(k){
+  const L=[]; YRS.forEach(y=>{ const f=F(k,y), d=D(k,y), p=CO[k].fy[y-1];
+    L.push(`FY${y}`);
+    if(p) L.push(`  Revenue growth   = ${nf0.format(f.rev)} / ${nf0.format(p.rev)} − 1 = ${spct(d.growth,2)}`);
+    L.push(`  Operating margin = ${nf0.format(f.op)} / ${nf0.format(f.rev)} = ${pct(d.opm,2)}`);
+    if(p) L.push(`  Margin change    = ${pct(d.opm,2)} − ${pct(d.opmPrev,2)} = ${spp(d.opm-d.opmPrev,2)}`);
+    const cp=f.capexParts; const cs=cp?` (= ${Object.values(cp).map(v=>nf0.format(v)).join(" + ")})`:" (IR release, SAR m)";
+    L.push(`  Capex            = ${nf0.format(f.capex)}${cs}`);
+    L.push(`  Free cash flow   = ${nf0.format(f.cfo)} − ${nf0.format(f.capex)} = ${nf0.format(d.fcf)}   (SAR '000)`);
+    L.push(""); });
+  return L.join("\n");
+}
+
+const PSTATE={};
+function viewCompany(k){
+  const c=CO[k]; if(!c){ location.hash="saved/overview"; return; }
+  setNav("company/"+k);
+  const v=val(k); const p=PX[PXK[k]];
+  const st=PSTATE[k]||(PSTATE[k]={basis:"raw",range:"12",min:p.d[0],max:p.d[p.d.length-1],from:addMonths(p.d[p.d.length-1],-12),to:p.d[p.d.length-1]});
+  app.innerHTML=`
+  <div class="bc"><a href="#saved/overview">Overview</a> › ${c.name}</div>
+  <div class="co-head"><span class="dot ${k}" style="width:14px;height:14px"></span><h1 style="margin:0">${c.name}</h1><span class="tk">${c.legal} · Tadawul ${c.ticker} · SAR</span></div>
+  <p class="sub" style="max-width:980px">${esc(c.desc)}</p>
+  <div class="grid" style="grid-template-columns:2fr 1fr">
+    <div class="card">
+      <h2>Annual consolidated figures</h2>
+      <p class="note" style="margin-top:-6px">Currency: Saudi riyal (SAR). Units: SAR million, rounded from SAR thousands in the source. Capex shown in brackets as a cash outflow. Shaded rows are calculated here. † = restated or re-presented comparative (hover for detail).</p>
+      ${finTable(k)}
+      <details><summary>Show calculations (reconcile every ratio to source figures, SAR '000)</summary><div class="calc">${esc(calcText(k))}</div></details>
+    </div>
+    <div class="card">
+      <h2>Valuation snapshot</h2>
+      <table class="t"><tbody>
+        <tr><td>Last close (${fdate(v.date)})</td><td>SAR ${nf2.format(v.price)}</td></tr>
+        <tr><td>Market cap (indicative)</td><td>SAR ${nf1.format(v.mcap/1000)} bn</td></tr>
+        <tr><td>P/E on FY2025 EPS (SAR ${nf2.format(c.eps2025)})</td><td>${nf1.format(v.pe)}×</td></tr>
+        <tr><td>FCF yield (FY2025 FCF ÷ mkt cap)</td><td>${pct(v.fcfy)}</td></tr>
+        <tr><td>Dividends, last 12m (ex-date)</td><td>SAR ${nf2.format(v.ttmDiv)}</td></tr>
+        <tr><td>Trailing dividend yield</td><td>${pct(v.dy)}</td></tr>
+      </tbody></table>
+      <p class="foot">${esc(c.sharesNote)} EPS: ${esc(c.epsSrc)}. Dividends are per-share cash amounts from Yahoo Finance dividend events. EV-based multiples are not shown because net debt is not yet loaded.${k==="stc"?" stc's FY2025 EPS includes non-recurring items (e.g. the zakat reversal).":""}</p>
+    </div>
+  </div>
+
+  <div class="card mt">
+    <h2>Share price history — ${c.name} (${c.yahoo})</h2>
+    ${rangeCtrl("pc",st)}
+    <div class="chart" id="pchart"></div>
+    <div class="statrow" id="pstats"></div>
+    <p class="foot" id="pbasis"></p>
+  </div>
+
+  <div class="grid g2 mt">
+    <div class="card"><h2>Notes on comparability</h2>
+      <ul class="note" style="padding-left:18px;margin:0">${Object.entries(c.restated||{}).map(([y,t])=>`<li><b>FY${y}:</b> ${esc(t)}</li>`).join("")}${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul></div>
+    <div class="card"><h2>Sources</h2>
+      <ul class="src" style="padding-left:18px;margin:0">${c.sources.map(s=>`<li><code>${s.id}</code><a href="${s.url}" target="_blank" rel="noopener">${esc(s.label)}</a><br><span class="note">Used for: ${esc(s.covers)}</span></li>`).join("")}
+      <li><code>PX</code>Yahoo Finance daily chart data for ${c.yahoo}, retrieved ${fdate(FIN.asOf)} (raw closes and dividend events)</li></ul>
+      ${defsHTML()}</div>
+  </div>`;
+  const draw=()=>{
+    const pts=series(k,st.basis).filter(([d])=>d>=st.from&&d<=st.to);
+    lineChart(document.getElementById("pchart"),[{name:c.name,color:COLOR[k],pts}],{fmt:v=>nf2.format(v),height:320,label:`${c.name} share price`});
+    const ps=document.getElementById("pstats");
+    if(pts.length>1){ const a=pts[0], b=pts[pts.length-1], hi=pts.reduce((x,p)=>p[1]>x[1]?p:x), lo=pts.reduce((x,p)=>p[1]<x[1]?p:x);
+      ps.innerHTML=`<div>Period: <b>${fdate(a[0])} → ${fdate(b[0])}</b> (${pts.length} sessions)</div><div>Change: <b class="${b[1]>=a[1]?"up":"dn"}">${spct(b[1]/a[1]-1)}</b></div><div>High: <b>${nf2.format(hi[1])}</b> (${fdate(hi[0])})</div><div>Low: <b>${nf2.format(lo[1])}</b> (${fdate(lo[0])})</div>`; }
+    else ps.innerHTML="";
+    document.getElementById("pbasis").textContent=`Series: ${BASIS_LABEL[st.basis]}. SAR per share.`+(st.basis==="adj"?" Adjusted values sit below historical traded prices because they are scaled to today's price.":"");
+  };
+  bindRange("pc",st,draw); draw();
+}
+
+function defsHTML(){ return `<h3 style="margin-top:16px">Definitions</h3><dl class="defs">
+  <dt>Revenue growth (%)</dt><dd>Revenue<sub>t</sub> ÷ Revenue<sub>t−1</sub> − 1. A percentage change.</dd>
+  <dt>Operating margin (%)</dt><dd>Operating profit ÷ Revenue. Changes in margin are shown in percentage points (pp), e.g. 18.3% → 18.6% = +0.2 pp.</dd>
+  <dt>Capex (cash)</dt><dd>Cash paid for property &amp; equipment and intangible assets (licences, spectrum, software), from the investing section of the cash-flow statement. stc's line also includes additions to investment properties (FY2024: SAR 164m, 1.4% of capex). This is immaterial to the comparison. Lease payments (IFRS 16) are excluded for both companies.</dd>
+  <dt>Free cash flow</dt><dd>Net cash from operating activities − Capex (cash). Before lease payments, dividends and M&amp;A. Matches stc's own FCF definition.</dd>
+  <dt>FCF margin</dt><dd>FCF ÷ Revenue.</dd></dl>`; }
+
+const CSTATE={basis:"adj",range:"all",revMode:"abs",cash:"fcf"};
+function viewCompare(){
+  setNav("compare");
+  // shared dates
+  const sD=new Set(PX.stc.d); const shared=PX.mob.d.filter(d=>sD.has(d));
+  if(!CSTATE.min){ CSTATE.min=shared[0]; CSTATE.max=shared[shared.length-1]; CSTATE.from=CSTATE.min; CSTATE.to=CSTATE.max; }
+  const rowsBoth=(lbl,fn,cls="")=>`<tr class="${cls}"><td>${lbl}</td>${YRS.map(y=>`<td>${fn("stc",y)}</td>`).join("")}${YRS.map(y=>`<td>${fn("mobily",y)}</td>`).join("")}</tr>`;
+  app.innerHTML=`
+  <h1>Compare — stc vs Mobily</h1>
+  <p class="sub">Same fiscal years (FY2023–FY2025, 31 December year-ends), consolidated, SAR million. Capex defined consistently as cash capex (see Definitions).</p>
+  <div class="card">
+    <h2>Side-by-side figures</h2>
+    <table class="t"><thead><tr><th rowspan="2">SAR million</th><th colspan="3" style="text-align:center;color:${COLOR.stc}">stc</th><th colspan="3" style="text-align:center;color:#c4541c">Mobily</th></tr>
+      <tr>${YRS.map(y=>`<th>FY${y}${y===2023?"†":""}</th>`).join("")}${YRS.map(y=>`<th>FY${y}${y===2023?"†":""}</th>`).join("")}</tr></thead><tbody>
+      ${rowsBoth("Revenue",(k,y)=>fm(F(k,y).rev))}
+      ${rowsBoth("Revenue growth (%)",(k,y)=>D(k,y).growth==null?"—":spct(D(k,y).growth),"derived")}
+      ${rowsBoth("Operating profit",(k,y)=>fm(F(k,y).op),"sep")}
+      ${rowsBoth("Operating margin (%)",(k,y)=>pct(D(k,y).opm),"derived")}
+      ${rowsBoth("Margin change (pp)",(k,y)=>D(k,y).opmPrev==null?"—":spp(D(k,y).opm-D(k,y).opmPrev),"derived")}
+      ${rowsBoth("Profit attributable to owners",(k,y)=>fm(F(k,y).npOwners),"sep")}
+      ${rowsBoth("Operating cash flow",(k,y)=>fm(F(k,y).cfo),"sep")}
+      ${rowsBoth("Capex (cash)",(k,y)=>"("+fm(F(k,y).capex)+")")}
+      ${rowsBoth("Free cash flow",(k,y)=>fm(D(k,y).fcf),"derived")}
+      ${rowsBoth("FCF margin (%)",(k,y)=>pct(D(k,y).fcfm),"derived")}
+      ${rowsBoth("OCF ÷ revenue (%)",(k,y)=>pct(D(k,y).cfoConv),"derived")}
+      ${rowsBoth("Capex ÷ revenue (%)",(k,y)=>pct(D(k,y).capexInt),"derived")}
+    </tbody></table>
+    <p class="foot">† Restated or re-presented comparatives. stc FY2023 is continuing operations after the 2024 tower/digital-infrastructure disposal. Mobily FY2023 has expenses reclassified (Note 44, no effect on operating profit). stc FY2024 attributable profit includes a SAR 13,973m discontinued-operations gain. stc FY2023–24 OCF includes discontinued operations.</p>
+  </div>
+
+  <div class="grid g2 mt">
+    <div class="card"><h2>Revenue trend</h2>
+      <div class="ctrl"><div class="seg" id="revSeg"><button data-v="abs">SAR million</button><button data-v="idx">Indexed (FY2023 = 100)</button></div></div>
+      ${legend(KEYS)}<div class="chart" id="revChart"></div>
+      <p class="foot" id="revFoot"></p></div>
+    <div class="card"><h2>Operating-margin trend</h2>
+      ${legend(KEYS)}<div class="chart" id="opmChart"></div>
+      <p class="foot">Operating profit ÷ revenue. Gap in FY2025: Mobily ${spp(D("mobily",2025).opm-D("stc",2025).opm)} above stc (it was ${spp(D("mobily",2023).opm-D("stc",2023).opm)} in FY2023).</p></div>
+  </div>
+
+  <div class="card mt"><h2>Cash generation</h2>
+    <div class="ctrl"><div class="seg" id="cashSeg">
+      <button data-v="fcf">Free cash flow (SAR m)</button><button data-v="fcfm">FCF margin (%)</button><button data-v="cfo">Operating cash flow (SAR m)</button><button data-v="capex">Capex (SAR m)</button><button data-v="capexInt">Capex ÷ revenue (%)</button></div></div>
+    <div class="grid" style="grid-template-columns:3fr 2fr;align-items:start">
+      <div>${legend(KEYS)}<div class="chart" id="cashChart"></div></div>
+      <div id="cashNote" class="note"></div>
+    </div>
+  </div>
+
+  <div class="card mt"><h2>Share-price performance, rebased to 100</h2>
+    ${rangeCtrl("cc",CSTATE)}
+    <div class="chart" id="perfChart"></div>
+    <div class="statrow" id="perfStats"></div>
+    <p class="foot" id="perfFoot"></p>
+  </div>
+
+  <div class="card mt">${defsHTML()}</div>`;
+
+  // revenue
+  const drawRev=()=>{ document.querySelectorAll("#revSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===CSTATE.revMode));
+    const idx=CSTATE.revMode==="idx";
+    const S=KEYS.map(k=>({name:CO[k].name,color:COLOR[k],vals:YRS.map(y=>idx?F(k,y).rev/F(k,2023).rev*100:m(F(k,y).rev))}));
+    barChart(document.getElementById("revChart"),YRS.map(y=>"FY"+y),S,{fmt:v=>idx?nf1.format(v):nf0.format(v),height:270,
+      tip:(s,i)=>{const k=s.name==="stc"?"stc":"mobily", y=YRS[i]; return `Revenue: <b>SAR ${fm(F(k,y).rev)}m</b><br>Growth: ${D(k,y).growth==null?"—":spct(D(k,y).growth)}<br>Index (FY23=100): ${nf1.format(F(k,y).rev/F(k,2023).rev*100)}`;}});
+    document.getElementById("revFoot").textContent= idx? `Indexed view isolates growth: FY2025 index stc ${nf1.format(F("stc",2025).rev/F("stc",2023).rev*100)}, Mobily ${nf1.format(F("mobily",2025).rev/F("mobily",2023).rev*100)}.` : `Absolute view shows scale: stc FY2025 revenue is ${nf2.format(F("stc",2025).rev/F("mobily",2025).rev)}× Mobily's.`; };
+  document.querySelectorAll("#revSeg button").forEach(b=>b.onclick=()=>{CSTATE.revMode=b.dataset.v;drawRev();});
+  drawRev();
+  // op margin (line over fiscal years -> use bar-free small line via lineChart with year-end dates)
+  lineChart(document.getElementById("opmChart"),KEYS.map(k=>({name:CO[k].name,color:COLOR[k],pts:YRS.map(y=>[y+"-12-31",D(k,y).opm*100])})),{fmt:v=>v.toFixed(1)+"%",height:270,label:"Operating margin",xTicks:YRS.map(y=>[y+"-12-31","FY"+y]),markers:true,xPadDays:70});
+  // cash
+  const CASH={fcf:{f:(k,y)=>m(D(k,y).fcf),fmt:v=>nf0.format(v),lbl:"Free cash flow"},fcfm:{f:(k,y)=>D(k,y).fcfm*100,fmt:v=>v.toFixed(1)+"%",lbl:"FCF margin"},
+    cfo:{f:(k,y)=>m(F(k,y).cfo),fmt:v=>nf0.format(v),lbl:"Operating cash flow"},capex:{f:(k,y)=>m(F(k,y).capex),fmt:v=>nf0.format(v),lbl:"Capex (cash)"},capexInt:{f:(k,y)=>D(k,y).capexInt*100,fmt:v=>v.toFixed(1)+"%",lbl:"Capex ÷ revenue"}};
+  const drawCash=()=>{ document.querySelectorAll("#cashSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===CSTATE.cash));
+    const c=CASH[CSTATE.cash];
+    barChart(document.getElementById("cashChart"),YRS.map(y=>"FY"+y),KEYS.map(k=>({name:CO[k].name,color:COLOR[k],vals:YRS.map(y=>c.f(k,y))})),{fmt:c.fmt,height:280,
+      tip:(s,i)=>{const k=s.name==="stc"?"stc":"mobily",y=YRS[i],f=F(k,y),d=D(k,y); return `${c.lbl}: <b>${c.fmt(c.f(k,y))}</b><br>OCF ${fm(f.cfo)} − capex ${fm(f.capex)} = FCF ${fm(d.fcf)}<br>FCF margin ${pct(d.fcfm)}`;}});
+    const s=D("stc",2025), mo=D("mobily",2025);
+    document.getElementById("cashNote").innerHTML=`<table class="t"><thead><tr><th>FY2025</th><th>stc</th><th>Mobily</th></tr></thead><tbody>
+      <tr><td>OCF (SAR m)</td><td>${fm(F("stc",2025).cfo)}</td><td>${fm(F("mobily",2025).cfo)}</td></tr>
+      <tr><td>Capex (SAR m)</td><td>${fm(F("stc",2025).capex)}</td><td>${fm(F("mobily",2025).capex)}</td></tr>
+      <tr><td>FCF (SAR m)</td><td><b>${fm(s.fcf)}</b></td><td><b>${fm(mo.fcf)}</b></td></tr>
+      <tr><td>FCF margin</td><td>${pct(s.fcfm)}</td><td>${pct(mo.fcfm)}</td></tr>
+      <tr><td>FCF change vs FY2024</td><td>${spct(s.fcf/D("stc",2024).fcf-1)}</td><td>${spct(mo.fcf/D("mobily",2024).fcf-1)}</td></tr></tbody></table>
+      <p><b>Disclosure difference:</b> Mobily's releases quote an accrual-based CAPEX including spectrum (FY2025 SAR ${fm(F("mobily",2025).capexReported)}m) that is far above its cash capex (${fm(F("mobily",2025).capex)}m). This dashboard uses cash capex for both companies so that FCF is comparable. stc's own capex (${fm(F("stc",2025).capex)}m) is already a cash definition.
+      stc's FY2023–24 OCF also includes discontinued operations, which flatters the earlier years.</p>`; };
+  document.querySelectorAll("#cashSeg button").forEach(b=>b.onclick=()=>{CSTATE.cash=b.dataset.v;drawCash();});
+  drawCash();
+  // performance
+  const drawPerf=()=>{
+    const ds=shared.filter(d=>d>=CSTATE.from&&d<=CSTATE.to);
+    const host=document.getElementById("perfChart");
+    if(ds.length<2){ host.innerHTML='<p class="note">Select a range with at least two shared trading dates.</p>'; document.getElementById("perfStats").innerHTML=""; return; }
+    const mk=k=>{ const p=PX[PXK[k]], idx=new Map(p.d.map((d,i)=>[d,i])), arr=CSTATE.basis==="adj"?p.a:p.c, b=arr[idx.get(ds[0])]; return ds.map(d=>[d, arr[idx.get(d)]/b*100]); };
+    const S=KEYS.map(k=>({name:CO[k].name,color:COLOR[k],pts:mk(k)}));
+    lineChart(host,S,{fmt:v=>nf1.format(v),baseLine:100,height:340,label:"Rebased performance",
+      tipExtra:(s,i)=>` <span style="color:#8a8d93">(${spct(s.pts[i][1]/100-1)})</span>`});
+    const rs=S.map(s=>s.pts[s.pts.length-1][1]/100-1);
+    document.getElementById("perfStats").innerHTML=`<div>Base date (first shared session): <b>${fdate(ds[0])}</b></div><div>End: <b>${fdate(ds[ds.length-1])}</b></div>
+      <div><span class="dot stc"></span> stc <b class="${rs[0]>=0?"up":"dn"}">${spct(rs[0])}</b></div><div><span class="dot mobily"></span> Mobily <b class="${rs[1]>=0?"up":"dn"}">${spct(rs[1])}</b></div>
+      <div>Mobily minus stc: <b>${spp(rs[1]-rs[0])}</b></div>`;
+    document.getElementById("perfFoot").textContent=`Series: ${BASIS_LABEL[CSTATE.basis]}. Both rebased to 100 on the first trading date in the selected range on which both stocks have a close (${ds.length} shared sessions). The return gap is in percentage points.`;
+  };
+  bindRange("cc",CSTATE,drawPerf); drawPerf();
+}
+
+
+return {viewOverview, viewCompany, viewCompare, lineChart, barChart, legend};
+}
+const LEG = SNAP ? LegacyFactory(SNAP.fin, SNAP.px) : null;
+/* ===================== markets, directory, company pages, comparison, refresh log ===================== */
+const app = document.getElementById("app");
+const COUNTRIES = [
+  {code:"EG", name:"Egypt", venues:"Egyptian Exchange (EGX)"},
+  {code:"SA", name:"Saudi Arabia", venues:"Saudi Exchange Main Market and Nomu"},
+  {code:"AE", name:"United Arab Emirates", venues:"Abu Dhabi Securities Exchange, Dubai Financial Market, Nasdaq Dubai equities"},
+  {code:"US", name:"United States", venues:"Nasdaq, NYSE, NYSE American"}];
+const METRICS = [["revenue","Revenue"],["opProfit","Operating profit"],["npOwners","Profit attributable to owners"],["assets","Total assets"],["liabilities","Total liabilities"],["equity","Equity attributable to owners"],["cfo","Operating cash flow"],["capex","Capital expenditure (cash)"]];
+const MLABEL = Object.fromEntries(METRICS);
+const VEN = Object.fromEntries((D.venues||[]).map(v=>[v.id,v]));
+const e = s => s==null ? "" : String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const nf0 = new Intl.NumberFormat("en-US",{maximumFractionDigits:0}), nf1 = new Intl.NumberFormat("en-US",{minimumFractionDigits:1,maximumFractionDigits:1});
+const dt = s => { if(!s) return "—"; const d=new Date(s.length<=10? s+"T00:00:00Z" : s.replace(" ","T")+(s.length===16?":00Z":"")); if(isNaN(d)) return e(s); return s.length<=10 ? d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"}) : d.toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}); };
+const pct = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x*100).toFixed(d)+"%";
+const spct = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x>=0?"+":"")+(x*100).toFixed(d)+"%";
+const spp = (x,d=1) => x==null||!isFinite(x) ? "n/a" : (x>=0?"+":"")+(x*100).toFixed(d)+" pp";
+function abs(f){ return f==null ? null : f.value*(f.scale||1); }
+function mfmt(v){ if(v==null) return "—"; const m=v/1e6; return Math.abs(m)>=1000 ? nf0.format(m) : nf1.format(m); }
+function setNavTo(r){ document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("on", a.dataset.r===r)); }
+window.__setNav = setNavTo;
+
+/* ---------- issuer index (listing identity kept separate from issuer identity) ---------- */
+const ISS = {};
+for (const [vid, rows] of Object.entries(D.listings||{})) for (const r of rows) {
+  const [ticker,name,nameAr,sector,secType,iid,isin,missing,key,secName] = r;
+  if(!iid) continue;
+  const o = ISS[iid] || (ISS[iid] = {id:iid, name, nameAr, listings:[]});
+  o.listings.push({venue:vid, ticker, name, nameAr, sector, secType, isin, missing, key, secName});
+}
+for (const [iid, doc] of Object.entries(D.issuers||{})) { const o = ISS[iid] || (ISS[iid] = {id:iid, name:doc.name, listings:[]}); o.doc = doc; if(!o.name) o.name = doc.name; }
+for (const [iid, reg] of Object.entries(D.registered||{})) { const o = ISS[iid] || (ISS[iid] = {id:iid, name:reg.name, listings:[]}); o.reg = reg; }
+function stateOf(iid){ const d=(ISS[iid]||{}).doc; if(d && (d.facts||[]).length) return 3; if(d && (d.filings||[]).length) return 2; return 1; }
+const STATE_PILL = {1:'<span class="pill muted">listing only</span>', 2:'<span class="pill warn">report located</span>', 3:'<span class="pill ok">figures extracted</span>'};
+function countryOf(iid){ return iid.slice(0,2); }
+function covPill(c){ const s=(c&&c.status)||"not yet checked"; return `<span class="pill ${s==="complete"?"ok":s==="partial"?"warn":s==="not retrieved"?"bad":"muted"}">${e(s)}</span>`; }
+
+/* ---------- Markets ---------- */
+function viewMarkets(){
+  setNavTo("markets");
+  const withFig = Object.values(ISS).filter(o=>stateOf(o.id)===3);
+  app.innerHTML = `
+  <h1>Markets</h1>
+  <p class="sub">Scope: <b>Egypt</b> — EGX · <b>Saudi Arabia</b> — Saudi Exchange Main Market and Nomu · <b>UAE</b> — ADX, DFM and Nasdaq Dubai equities · <b>USA</b> — Nasdaq, NYSE and NYSE American.
+  Company equity listings only (funds, ETFs, bonds, warrants and test symbols filtered where the source distinguishes them). Data built ${dt(D.generatedAt)}.</p>
+  <div class="card" style="margin-bottom:16px"><input class="search" id="gsearch" placeholder="Search all markets — company name (English or Arabic), ticker or ISIN"><div id="gres"></div></div>
+  <div class="mk-grid">${COUNTRIES.map(c=>marketCard(c)).join("")}</div>
+  <div class="card mt"><h2>Companies with extracted financials (${withFig.length})</h2>
+    <table class="t vt"><thead><tr><th class="l">Company</th><th class="l">Listing</th><th class="l">Latest period</th><th class="l">Source &amp; method</th><th class="l">Last check</th></tr></thead><tbody>
+    ${withFig.sort((a,b)=>a.id.localeCompare(b.id)).map(o=>{ const d=o.doc, lp=latestPeriod(d), l=o.listings[0];
+      return `<tr class="click" data-go="issuer/${e(o.id)}"><td class="l wrap"><b>${e(o.name||d.name)}</b></td><td class="l">${l?e((l.ticker||l.isin)+" · "+(VEN[l.venue]||{}).short):"—"}</td><td class="l">${e(lp)}</td><td class="l wrap small">${e((d.source||{}).method||"")}</td><td class="l small">${lastCheckPill(d)}</td></tr>`; }).join("") || `<tr><td colspan="5" class="l note">None yet. Use REFRESH.cmd → “Check a company for new financials”.</td></tr>`}
+    </tbody></table></div>
+  ${SNAP?`<div class="card mt co-card" data-go="saved/overview"><span class="open">Open →</span><h2>Saved analysis: stc vs Mobily (FY2023–FY2025)</h2><p class="note">The original comparison built from the companies’ annual reports (manual import of 26 Nov 2026), with price history and the stc–Mobily comparison. Kept as a dated snapshot and not overwritten by refreshes.</p></div>`:""}
+  <p class="howto mt">To update: double-click <b>REFRESH.cmd</b> in this folder. In the Refresh Center you can refresh company lists by market or check a selected company for new financials. The dashboard is rebuilt automatically; refresh this page afterwards.</p>`;
+  bindGo();
+  const gs=document.getElementById("gsearch"); gs.oninput=()=>{ const q=gs.value.trim().toLowerCase(); const box=document.getElementById("gres"); if(q.length<2){box.innerHTML="";return;}
+    const rows=[]; for(const [vid,list] of Object.entries(D.listings)) for(const r of list){ if(((r[0]||"")+" "+r[1]+" "+(r[2]||"")+" "+(r[6]||"")).toLowerCase().includes(q)) { rows.push([vid,r]); if(rows.length>40) break; } }
+    box.innerHTML = rows.length? `<table class="t vt mt"><tbody>${rows.map(([vid,r])=>`<tr class="click" data-go="issuer/${e(r[5])}"><td class="l"><b>${e(r[0]||r[6])}</b></td><td class="l wrap">${e(r[1])} ${r[2]?`<span class="ar">${e(r[2])}</span>`:""}</td><td class="l">${e((VEN[vid]||{}).short)}</td><td class="l">${STATE_PILL[stateOf(r[5])]}</td></tr>`).join("")}</tbody></table>` : `<p class="note">No listing matches “${e(q)}”.</p>`; bindGo(); };
+}
+function lastCheckPill(d){ const lc=(d&&d.lastCheck)||{}; const r=lc.result||"not checked"; return `<span class="pill ${r==="check failed"?"bad":r==="changed"?"ok":"muted"}">${e(r)}</span> ${dt(lc.succeededAt||lc.attemptedAt)}`; }
+function latestPeriod(d){ const f=(d.facts||[]).filter(x=>!x.comparative).sort((a,b)=>b.periodEnd.localeCompare(a.periodEnd))[0]; return f? `${f.duration==="FY"?"FY":f.duration==="I"?"as at":f.duration==="Q"?"Q":"YTD"} ${dt(f.periodEnd)}` : "—"; }
+function marketCard(c){
+  const vs=(D.venues||[]).filter(v=>v.country===c.code);
+  const tot=vs.reduce((a,v)=>a+(v.listings||0),0);
+  return `<div class="card mk-card" data-go="market/${c.code}">
+    <h2><span class="cc">${c.code}</span>${c.name}<span class="open" style="position:static;margin-left:auto;font-size:12px;color:#1f5fae">Browse ${nf0.format(tot)} listings →</span></h2>
+    <table class="t vt"><thead><tr><th class="l">Venue</th><th>Listings imported</th><th>Reports located</th><th>Figures extracted</th><th class="l">Coverage</th></tr></thead><tbody>
+    ${vs.map(v=>`<tr><td class="l">${e(v.short)}</td><td>${nf0.format(v.listings||0)}</td><td>${v.issuersWithReports||0}</td><td>${v.issuersWithFigures||0}</td><td class="l">${covPill(v.coverage)}</td></tr>`).join("")}
+    </tbody></table>
+    ${vs.map(v=>{ const s=v.status||{}; const src=v.source||{}; return `<div class="kv mt"><b>${e(v.short)}:</b> source ${src.url?`<a href="${e(src.url)}" target="_blank" rel="noopener">${e(src.name)}</a>`:e(src.name||"—")} · last successful check <b>${dt(s.lastSuccess)}</b>${s.lastResult?` · last attempt: ${e(s.lastResult)}`:""}${s.lastError?` <span class="pill bad">${e(s.lastError).slice(0,80)}</span>`:""}${v.coverage&&v.coverage.status!=="complete"?`<br><span class="small">${e(v.coverage.note||"")}</span>`:""}</div>`; }).join("")}
+  </div>`;
+}
+
+/* ---------- Market directory ---------- */
+const MST = {};
+function viewMarket(code){
+  setNavTo("markets");
+  const c=COUNTRIES.find(x=>x.code===code); if(!c){ location.hash="markets"; return; }
+  const vs=(D.venues||[]).filter(v=>v.country===code);
+  const st = MST[code] || (MST[code]={venue:"all", q:"", cov:"all"});
+  app.innerHTML = `<div class="bc"><a href="#markets">Markets</a> › ${c.name}</div>
+  <h1>${c.name}</h1><p class="sub">${c.venues}</p>
+  <div class="grid" style="grid-template-columns:repeat(${vs.length},1fr)">${vs.map(v=>{ const s=v.status||{}, src=v.source||{}, cn=v.counts||{}, ex=cn.excluded||{};
+    return `<div class="card"><h3>${e(v.name)}</h3>${covPill(v.coverage)} <span class="kv"><b>${nf0.format(v.listings||0)}</b> listings · ${v.issuersWithReports||0} with reports · ${v.issuersWithFigures||0} with figures</span>
+      <p class="small note">${e((v.coverage||{}).note||"")}</p>
+      <div class="kv small">Source: ${src.url?`<a href="${e(src.url)}" target="_blank" rel="noopener">${e(src.name)}</a>`:e(src.name||"—")} (${e(src.kind||"")})<br>
+      Rows in source: ${cn.sourceRows!=null?nf0.format(cn.sourceRows):"—"} · excluded: ${Object.entries(ex).map(([k,n])=>e(k)+" "+n).join(", ")||"none"}${cn.notInLatestRoster?` · ${cn.notInLatestRoster} not in latest roster (kept)`:""}<br>
+      Retrieved ${dt(v.retrievedAt)}${v.sourceTimestamp?` · source file stamp ${e(v.sourceTimestamp)}`:""} · last successful check ${dt(s.lastSuccess)}${s.lastResult?` · last attempt: ${e(s.lastResult)}`:""}${v.warning?`<br><span class="pill warn">${e(v.warning)}</span>`:""}</div></div>`; }).join("")}</div>
+  <div class="card mt">
+    <input class="search" id="msearch" placeholder="Search ${c.name} — name (English${code==="US"?"":" or Arabic"}), ticker${code==="EG"?" / ISIN":""}" value="${e(st.q)}">
+    <div class="chips" id="mchips"><span class="chip ${st.venue==="all"?"on":""}" data-v="all">All venues</span>${vs.map(v=>`<span class="chip ${st.venue===v.id?"on":""}" data-v="${v.id}">${e(v.short)}</span>`).join("")}
+      <span style="width:14px"></span><span class="chip ${st.cov==="all"?"on":""}" data-c="all">Any coverage</span><span class="chip ${st.cov==="fig"?"on":""}" data-c="fig">With figures</span><span class="chip ${st.cov==="rep"?"on":""}" data-c="rep">Report located</span></div>
+    <div id="mtable"></div></div>`;
+  const draw=()=>{
+    const q=st.q.trim().toLowerCase(); let rows=[];
+    for(const v of vs){ if(st.venue!=="all" && st.venue!==v.id) continue; for(const r of (D.listings[v.id]||[])){ if(q && !(((r[0]||"")+" "+r[1]+" "+(r[2]||"")+" "+(r[6]||"")+" "+(r[3]||"")).toLowerCase().includes(q))) continue; const s=stateOf(r[5]); if(st.cov==="fig"&&s<3) continue; if(st.cov==="rep"&&s<2) continue; rows.push([v,r,s]); } }
+    const n=rows.length; rows=rows.slice(0,400);
+    document.getElementById("mtable").innerHTML=`<p class="note">${nf0.format(n)} listing${n===1?"":"s"}${n>400?" — showing the first 400; refine the search":""}.</p>
+    <table class="t vt"><thead><tr><th class="l">Company</th><th class="l">Ticker</th><th class="l">Exchange</th><th class="l">Sector</th><th class="l">Security type</th><th class="l">Financial coverage</th></tr></thead><tbody>
+    ${rows.map(([v,r,s])=>`<tr class="click" data-go="issuer/${e(r[5])}"><td class="l wrap"><b>${e(r[1])}</b>${r[2]?`<div class="ar">${e(r[2])}</div>`:""}${r[7]?`<div class="small"><span class="pill warn">not in latest roster since ${dt(r[7])}</span></div>`:""}</td><td class="l">${e(r[0]||"—")}${r[6]&&code!=="US"?`<div class="small mono">${e(r[6])}</div>`:""}</td><td class="l">${e(v.short)}</td><td class="l wrap">${e(r[3]||"—")}</td><td class="l wrap small">${e(r[4]||"")}</td><td class="l">${STATE_PILL[s]}</td></tr>`).join("")}</tbody></table>`;
+    bindGo(); };
+  document.getElementById("msearch").oninput=ev=>{ st.q=ev.target.value; draw(); };
+  document.querySelectorAll("#mchips .chip").forEach(ch=>ch.onclick=()=>{ if(ch.dataset.v){st.venue=ch.dataset.v;} if(ch.dataset.c){st.cov=ch.dataset.c;} document.querySelectorAll("#mchips .chip").forEach(x=>x.classList.toggle("on", x.dataset.v? x.dataset.v===st.venue : x.dataset.c===st.cov)); draw(); });
+  draw();
+}
+
+/* ---------- Company page ---------- */
+const DUR = {FY:"Fiscal year (12 months)", Q:"Standalone quarter (3 months)", YTD:"Year-to-date (cumulative)", I:"Point in time (as at)"};
+function periodCols(doc){
+  const fs=(doc.facts||[]);
+  const fy=[...new Set(fs.filter(f=>f.duration==="FY").map(f=>f.periodEnd))].sort().reverse().slice(0,3);
+  const latestFy=fy[0]||"";
+  const intEnds=[...new Set(fs.filter(f=>(f.duration==="Q"||f.duration==="YTD"||(f.duration==="I"&&!fy.includes(f.periodEnd)))&&f.periodEnd>latestFy).map(f=>f.periodEnd))].sort().reverse();
+  const cols=[];
+  if(intEnds[0]){ const ie=intEnds[0]; if(fs.some(f=>f.periodEnd===ie&&f.duration==="Q")) cols.push({end:ie,dur:"Q"}); const ytd=fs.find(f=>f.periodEnd===ie&&f.duration==="YTD"); if(ytd) cols.push({end:ie,dur:"YTD",months:ytd.months}); if(!cols.length) cols.push({end:ie,dur:"I"}); }
+  fy.forEach(end=>cols.push({end,dur:"FY"}));
+  // FY-only instants also include balance sheet at FY end; interim instants shown with interim columns
+  return cols;
+}
+function findFact(doc, metric, col){
+  const fs=doc.facts||[];
+  if(Metrics_isInstant(metric)) return fs.find(f=>f.metric===metric&&f.duration==="I"&&f.periodEnd===col.end);
+  return fs.find(f=>f.metric===metric&&f.periodEnd===col.end&&f.duration===col.dur);
+}
+function Metrics_isInstant(m){ return m==="assets"||m==="liabilities"||m==="equity"; }
+function colHead(c){ return c.dur==="FY"?`FY ending ${dt(c.end)}`: c.dur==="Q"?`Quarter (3M) to ${dt(c.end)}`: c.dur==="YTD"?`${c.months||""}M YTD to ${dt(c.end)}`:`As at ${dt(c.end)}`; }
+function priorFact(doc, f){ if(!f) return null; const d=new Date(f.periodEnd+"T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear()-1); const pe=d.toISOString().slice(0,10);
+  return (doc.facts||[]).find(x=>x.metric===f.metric&&x.duration===f.duration&&Math.abs(new Date(x.periodEnd)-d)<20*864e5&&(x.currency===f.currency)); }
+
+let SEL=null;
+function viewIssuer(iid){
+  setNavTo("markets");
+  const o=ISS[iid]; if(!o){ app.innerHTML=`<div class="bc"><a href="#markets">Markets</a></div><h1>Unknown company</h1><p>${e(iid)} is not in the local directory.</p>`; return; }
+  const doc=o.doc||null, s=stateOf(iid), country=countryOf(iid);
+  const regd=o.reg; const filings=(doc&&doc.filings)||[];
+  const fById=Object.fromEntries(filings.map(f=>[f.id,f]));
+  const isSnap = SNAP && (iid==="SA-7010"||iid==="SA-7020");
+  const adapter = country==="US"&&!iid.startsWith("US-T-") ? "SEC EDGAR (XBRL)" : country==="SA" ? "Saudi Exchange structured statements" : country==="AE" ? "DFM disclosures + PDF extraction" : regd ? "Registered issuer IR page + PDF extraction" : null;
+  const cols=doc?periodCols(doc):[];
+  const cur = doc && doc.currency;
+  app.innerHTML = `<div class="bc"><a href="#markets">Markets</a> › <a href="#market/${country}">${e((COUNTRIES.find(c=>c.code===country)||{}).name||country)}</a> › ${e(o.name)}</div>
+  <h1>${e(o.name||iid)}</h1>${o.nameAr?`<div class="ar" style="font-size:15px">${e(o.nameAr)}</div>`:""}
+  <p class="sub small mono">Issuer ID ${e(iid)}</p>
+  <div class="states">
+    <div class="state yes"><div class="n">① Listing information available</div><div class="d">${o.listings.length} listing${o.listings.length===1?"":"s"} in the directory: ${o.listings.map(l=>e((l.ticker||l.isin)+" on "+((VEN[l.venue]||{}).short||l.venue))).join(", ")||"registered source only"}</div></div>
+    <div class="state ${s>=2?"yes":"no"}"><div class="n">② Financial report located</div><div class="d">${s>=2? `${filings.length} filing${filings.length===1?"":"s"} found; latest published ${dt(filings.map(f=>f.publishedAt||"").sort().reverse()[0])}` : doc&&doc.lastCheck&&doc.lastCheck.result==="check failed" ? "Last check failed: "+e(doc.lastCheck.error) : adapter? "Not checked yet — source available: "+adapter : "No repeatable financial source for this issuer yet"}</div></div>
+    <div class="state ${s>=3?"yes":"no"}"><div class="n">③ Financial figures extracted</div><div class="d">${s>=3? `${(doc.facts||[]).filter(f=>!f.comparative).length} figures (+ comparatives) · ${e((doc.source||{}).method||"")}` : s===2? "Report located but figures not extracted — see reasons below" : "—"}</div></div>
+  </div>
+  ${isSnap?`<div class="howto" style="margin-bottom:14px">A detailed saved analysis of this company from its annual reports (FY2023–FY2025, with price history) is available: <a href="#saved/company/${iid==="SA-7010"?"stc":"mobily"}">open the saved ${iid==="SA-7010"?"stc":"Mobily"} profile</a> · <a href="#saved/compare">stc–Mobily comparison</a>.</div>`:""}
+  <div class="grid" style="grid-template-columns:2fr 1fr">
+    <div class="card"><h2>Latest financials ${cur?`<span class="pill">${e(cur)} millions</span>`:""}</h2>
+      ${doc&&cols.length? `<p class="note" style="margin-top:-6px">Click any figure to see its original line label, period, unit, basis and the filing it came from.</p>
+      <table class="t" id="ftab"><thead><tr><th>${cur?e(cur)+" million":""}</th>${cols.map(c=>`<th>${colHead(c)}</th>`).join("")}</tr></thead><tbody>
+      ${METRICS.map(([m,lab])=>`<tr><td>${lab}</td>${cols.map((c,ci)=>{ const f=findFact(doc,m,c); if(!f) return `<td class="na">—</td>`; const v=abs(f)*(m==="capex"?-Math.sign(abs(f))||1:1); return `<td class="val" data-fid="${e(f.id)}">${m==="capex"?"("+mfmt(Math.abs(abs(f)))+")":mfmt(abs(f))}${f.derived?"<sup title='derived'>d</sup>":""}</td>`; }).join("")}</tr>`).join("")}
+      ${ratioRows(doc, cols)}
+      </tbody></table><div id="fdetail"></div>` : `<p class="note">${s===2? "A report was located but no figures could be extracted (reasons below)." : adapter? "No figures yet. Run REFRESH.cmd → search for this company → “Check selected company”." : "This issuer has no supported repeatable financial source yet (see coverage notes on the Markets page)."}</p>`}
+      ${doc&&(doc.missing||[]).length?`<h3 class="mt">Not extracted (reasons)</h3><ul class="note small" style="padding-left:18px;margin:0">${doc.missing.map(m=>`<li><b>${e(MLABEL[m.metric]||m.metric)}</b>${m.periodEnd?" ("+dt(m.periodEnd)+")":""}: ${e(m.reason)}</li>`).join("")}</ul>`:""}
+    </div>
+    <div class="card"><h2>Listings</h2><table class="t vt"><tbody>${o.listings.map(l=>`<tr><td class="l"><b>${e(l.ticker||"—")}</b><div class="small">${e((VEN[l.venue]||{}).name||l.venue)}</div></td><td class="l wrap small">${e(l.secType||"")}${l.isin?`<div class="mono">${e(l.isin)}</div>`:""}${l.sector?`<div>${e(l.sector)}</div>`:""}${l.missing?`<div><span class="pill warn">not in latest roster</span></div>`:""}</td></tr>`).join("") || `<tr><td class="l note">Not in an imported directory.</td></tr>`}</tbody></table>
+      <h3 class="mt">Last check</h3><div class="kv small">${doc&&doc.lastCheck? `${lastCheckPill(doc)}<br>Attempted ${dt(doc.lastCheck.attemptedAt)} · last success ${dt(doc.lastCheck.succeededAt)}<br>Source: ${doc.lastCheck.sourceUrl?`<a href="${e(doc.lastCheck.sourceUrl)}" target="_blank" rel="noopener">${e(doc.lastCheck.source)}</a>`:e(doc.lastCheck.source||"")}${doc.lastCheck.error?`<br><span class="pill bad">${e(doc.lastCheck.error)}</span>`:""}` : "Not checked yet."}</div>
+      ${regd?`<h3 class="mt">Registered source</h3><p class="small note">${e(regd.label)} — <a href="${e(regd.page)}" target="_blank" rel="noopener">IR page</a>. ${e(regd.note||"")}</p>`:""}
+      <p class="howto small mt">Check for new financials: double-click <b>REFRESH.cmd</b> → search “${e((o.listings[0]||{}).ticker||(o.listings[0]||{}).isin||o.name)}” → <b>Check selected company</b>.</p>
+    </div>
+  </div>
+  ${filings.length?`<div class="card mt"><h2>Filings located</h2><table class="t vt"><thead><tr><th class="l">Filing</th><th class="l">Period</th><th class="l">Published (source date)</th><th class="l">First retrieved</th><th class="l">Status</th><th class="l">Open</th></tr></thead><tbody>
+    ${filings.slice().sort((a,b)=>(b.publishedAt||"").localeCompare(a.publishedAt||"")).map(f=>`<tr><td class="l wrap"><b>${e(f.title||f.form)}</b>${f.role?` <span class="pill">${e(f.role)}</span>`:""}<div class="small mono">${e(f.id)}</div></td><td class="l">${e(f.fiscalPeriod||"")} ${e(f.fiscalYear||"")}${f.periodEnd?"<div class='small'>"+dt(f.periodEnd)+"</div>":""}</td><td class="l">${dt(f.publishedAt)}</td><td class="l">${dt(f.firstSeen)}</td><td class="l wrap small">${f.status==="figures extracted"?'<span class="pill ok">figures extracted</span>':'<span class="pill warn">'+e(f.status||"located")+'</span>'}${f.extractNote?`<div>${e(f.extractNote)}</div>`:""}</td><td class="l"><a class="btn sec" href="${e(f.url)}" target="_blank" rel="noopener">Open filing</a>${f.xbrlUrl?` <a class="small" href="${e(f.xbrlUrl)}" target="_blank" rel="noopener">XBRL view</a>`:""}${f.localCopy?`<div class="small"><a href="${e(f.localCopy)}" target="_blank">local copy</a></div>`:""}</td></tr>`).join("")}</tbody></table></div>`:""}
+  ${doc&&(doc.history||[]).length?`<div class="card mt"><h2>Change history</h2><p class="note">Earlier values kept when a later filing or amendment reported a different figure for the same period.</p><table class="t vt"><thead><tr><th class="l">Figure</th><th class="l">Period</th><th>Earlier value</th><th>Current value</th><th class="l">Earlier source</th><th class="l">Recorded</th></tr></thead><tbody>
+    ${doc.history.slice().reverse().slice(0,60).map(h=>`<tr><td class="l">${e(MLABEL[h.metric]||h.metric)}</td><td class="l">${e(h.duration)} ${dt(h.periodEnd)}</td><td>${mfmt(h.value*(h.scale||1))}</td><td>${h.newValue!=null?mfmt(h.newValue*(h.scale||1)):"—"}</td><td class="l small mono">${e(h.filingId||"")}${h.publishedAt?" · "+dt(h.publishedAt):""}</td><td class="l small">${e(h.kind||"superseded")} ${dt(h.supersededAt)}</td></tr>`).join("")}</tbody></table></div>`:""}`;
+  bindGo();
+  document.querySelectorAll("#ftab td.val").forEach(td=>td.onclick=()=>{ document.querySelectorAll("#ftab td.val").forEach(x=>x.classList.remove("sel")); td.classList.add("sel"); showDetail(doc, td.dataset.fid, fById); });
+}
+function ratioRows(doc, cols){
+  const row=(lab,fn)=>`<tr class="derived"><td>${lab}</td>${cols.map(c=>{ const r=fn(c); return `<td class="${r.v==null?"na":""}" title="${e(r.why||"")}">${r.v==null?"n/a":r.v}</td>`; }).join("")}</tr>`;
+  const F=(m,c)=>findFact(doc,m,c);
+  const same=(a,b)=>a&&b&&a.currency===b.currency&&a.periodEnd===b.periodEnd&&a.duration===b.duration;
+  return row("Revenue growth (% change vs same period a year earlier)",c=>{ if(c.dur==="I") return {}; const f=F("revenue",c), p=priorFact(doc,f); return f&&p? {v:spct(abs(f)/abs(p)-1)} : {why:"needs the same-length period one year earlier"}; })
+   + row("Operating margin (%)",c=>{ const a=F("opProfit",c), b=F("revenue",c); return same(a,b)? {v:pct(abs(a)/abs(b))} : {why:"operating profit and revenue needed for the same period"}; })
+   + row("Operating margin change (pp)",c=>{ const a=F("opProfit",c), b=F("revenue",c); const pa=priorFact(doc,a), pb=priorFact(doc,b); return same(a,b)&&same(pa,pb)? {v:spp(abs(a)/abs(b)-abs(pa)/abs(pb))} : {why:"needs margins for this and the prior-year period"}; })
+   + row("Net margin (owners, %)",c=>{ const a=F("npOwners",c), b=F("revenue",c); return same(a,b)? {v:pct(abs(a)/abs(b))} : {}; })
+   + row("Free cash flow (OCF − capex)",c=>{ const a=F("cfo",c), b=F("capex",c); return same(a,b)? {v:mfmt(abs(a)-Math.abs(abs(b)))} : {why:"OCF and capex needed for the same period"}; })
+   + row("FCF margin (%)",c=>{ const a=F("cfo",c), b=F("capex",c), r=F("revenue",c); return same(a,b)&&same(a,r)? {v:pct((abs(a)-Math.abs(abs(b)))/abs(r))} : {why:"OCF, capex and revenue needed for the same period and duration (cash flows are often year-to-date while revenue is quarterly)"}; });
+}
+function showDetail(doc, fid, fById){
+  const f=(doc.facts||[]).find(x=>x.id===fid); if(!f) return;
+  const fl=fById[f.filingId]; const hist=(doc.history||[]).filter(h=>h.id===fid);
+  document.getElementById("fdetail").innerHTML=`<div class="detail"><dl>
+    <dt>Figure</dt><dd><b>${e(MLABEL[f.metric])}</b> = ${e(nf0.format(f.value))} ${f.scale===1000?"thousand":f.scale===1e6?"million":""} ${e(f.currency||"")} ${f.derived?'<span class="pill warn">derived</span>':""}</dd>
+    <dt>Original line label</dt><dd>“${e(f.label)}”${f.concept?` <span class="mono small">(${e(f.concept)})</span>`:""}</dd>
+    <dt>Period</dt><dd>${e(DUR[f.duration]||f.duration)}${f.periodStart?": "+dt(f.periodStart)+" – "+dt(f.periodEnd):" "+dt(f.periodEnd)}${f.months?` (${f.months} months)`:""}${f.comparative?' <span class="pill">comparative column</span>':""}</dd>
+    <dt>Currency &amp; unit (as reported)</dt><dd>${e(f.currency||"—")} · ${f.scale===1000?"thousands":f.scale===1e6?"millions":"units"}</dd>
+    <dt>Basis</dt><dd>${e(f.basis||"consolidated")}</dd>
+    <dt>Source reference</dt><dd>${e(f.ref||"")}</dd>
+    <dt>Method</dt><dd>${e(f.method||"")}</dd>
+    <dt>Filing</dt><dd>${fl? `${e(fl.title||fl.form)} · published ${dt(fl.publishedAt)}` : f.sourceUrl? "Exchange profile table (filing not matched)":"—"}</dd>
+    <dt>Source publication / update</dt><dd>${dt(f.publishedAt)}${f.sourceUpdated?" · exchange table updated "+dt(f.sourceUpdated):""}</dd>
+    <dt>Retrieved by this tool</dt><dd>first ${dt(f.firstSeen)} · latest ${dt(f.lastConfirmed||f.extractedAt)}</dd>
+    ${hist.length?`<dt>Earlier versions</dt><dd>${hist.map(h=>`${mfmt(h.value*(h.scale||1))} (${e(h.filingId||"")}${h.publishedAt?", "+dt(h.publishedAt):""})`).join("; ")}</dd>`:""}
+  </dl><div class="mt">${fl&&fl.url?`<a class="btn" href="${e(fl.url)}" target="_blank" rel="noopener">Open the filing${f.page?" (go to page "+f.page+")":""}</a> `:""}${f.sourceUrl?`<a class="btn sec" href="${e(f.sourceUrl)}" target="_blank" rel="noopener">Open exchange profile</a> `:""}${fl&&fl.indexUrl?`<a class="btn sec" href="${e(fl.indexUrl)}" target="_blank" rel="noopener">Filing index</a>`:""}</div></div>`;
+}
+
+/* ---------- Compare (generic + saved stc–Mobily) ---------- */
+const CMP={a:null,b:null};
+function annualSeries(doc, metric){ return (doc.facts||[]).filter(f=>f.metric===metric&&(Metrics_isInstant(metric)?f.duration==="I":f.duration==="FY")); }
+function viewCompare(){
+  setNavTo("compare");
+  const cands=Object.values(ISS).filter(o=>o.doc&&(o.doc.facts||[]).some(f=>f.duration==="FY"&&f.metric==="revenue"));
+  if(!CMP.a){ CMP.a=(cands.find(o=>o.id==="SA-7010")||cands[0]||{}).id; CMP.b=(cands.find(o=>o.id==="SA-7020")||cands.find(o=>o.id!==CMP.a)||{}).id; }
+  const opt=sel=>cands.map(o=>`<option value="${e(o.id)}" ${o.id===sel?"selected":""}>${e(o.name)} (${e(o.id)})</option>`).join("");
+  app.innerHTML=`<h1>Compare companies</h1>
+  <p class="sub">Any two companies with extracted annual figures. Ratios are compared only for the same fiscal year and duration; absolute amounts are shown in each company’s reporting currency.</p>
+  ${SNAP?`<div class="card co-card" data-go="saved/compare" style="margin-bottom:16px"><span class="open">Open →</span><h2>Saved comparison: stc vs Mobily</h2><p class="note">The original comparison from annual reports (FY2023–FY2025): revenue, margins, cash generation and price performance rebased to 100.</p></div>`:""}
+  <div class="card"><div class="ctrl"><label>Company A <select id="ca">${opt(CMP.a)}</select></label><label>Company B <select id="cb">${opt(CMP.b)}</select></label></div><div id="cmpbody"></div></div>`;
+  bindGo();
+  const draw=()=>{
+    const A=ISS[CMP.a], B=ISS[CMP.b], body=document.getElementById("cmpbody");
+    if(!A||!B||!A.doc||!B.doc){ body.innerHTML='<p class="note">Need two companies with extracted annual figures. Check more companies via REFRESH.cmd.</p>'; return; }
+    const yrs=d=>new Set(annualSeries(d,"revenue").map(f=>f.periodEnd.slice(0,4)));
+    const ya=yrs(A.doc), yb=yrs(B.doc); const common=[...ya].filter(y=>yb.has(y)).sort().reverse().slice(0,3);
+    const byYear=(d,m,y)=>annualSeries(d,m).find(f=>f.periodEnd.slice(0,4)===y);
+    const ca=(byYear(A.doc,"revenue",common[0]||"")||{}).currency, cb=(byYear(B.doc,"revenue",common[0]||"")||{}).currency;
+    if(!common.length){ body.innerHTML='<p class="note">These companies have no fiscal year in common.</p>'; return; }
+    const cell=(d,m,y)=>{ const f=byYear(d,m,y); return f? (m==="capex"?"("+mfmt(Math.abs(abs(f)))+")":mfmt(abs(f))) : "—"; };
+    const rat=(d,y,k)=>{ const g=m=>byYear(d,m,y); const r=g("revenue");
+      if(k==="opm"){ const o=g("opProfit"); return o&&r? abs(o)/abs(r):null; }
+      if(k==="npm"){ const o=g("npOwners"); return o&&r? abs(o)/abs(r):null; }
+      if(k==="gr"){ const p=byYear(d,"revenue",String(+y-1)); return p&&r&&p.currency===r.currency? abs(r)/abs(p)-1:null; }
+      if(k==="fcfm"){ const c=g("cfo"), x=g("capex"); return c&&x&&r? (abs(c)-Math.abs(abs(x)))/abs(r):null; } };
+    const rows=[["revenue","Revenue"],["opProfit","Operating profit"],["npOwners","Profit attributable to owners"],["cfo","Operating cash flow"],["capex","Capex (cash)"],["assets","Total assets"],["equity","Equity attributable to owners"]];
+    body.innerHTML=`${ca!==cb?`<p class="howto">Reporting currencies differ (${e(ca)} vs ${e(cb)}): absolute amounts are not directly comparable; percentages are.</p>`:""}
+    <table class="t"><thead><tr><th rowspan="2">Millions, reporting currency</th><th colspan="${common.length}" style="text-align:center">${e(A.name)} (${e(ca)})</th><th colspan="${common.length}" style="text-align:center">${e(B.name)} (${e(cb)})</th></tr>
+      <tr>${common.map(y=>`<th>FY${y}</th>`).join("")}${common.map(y=>`<th>FY${y}</th>`).join("")}</tr></thead><tbody>
+      ${rows.map(([m,l])=>`<tr><td>${l}</td>${common.map(y=>`<td>${cell(A.doc,m,y)}</td>`).join("")}${common.map(y=>`<td>${cell(B.doc,m,y)}</td>`).join("")}</tr>`).join("")}
+      ${[["gr","Revenue growth (%)",spct],["opm","Operating margin (%)",pct],["npm","Net margin, owners (%)",pct],["fcfm","FCF margin (%)",pct]].map(([k,l,fm])=>`<tr class="derived"><td>${l}</td>${common.map(y=>`<td>${fm(rat(A.doc,y,k))}</td>`).join("")}${common.map(y=>`<td>${fm(rat(B.doc,y,k))}</td>`).join("")}</tr>`).join("")}
+    </tbody></table>
+    <p class="foot">Sources: ${e((A.doc.source||{}).method||"")} / ${e((B.doc.source||{}).method||"")}. “—” = not available from the source for that year; ratios are shown only where both inputs exist for the same fiscal year.</p>
+    <div class="grid g2 mt"><div><h3>Operating margin by fiscal year</h3><div class="chart" id="cm1"></div></div><div><h3>Revenue indexed to the first common year = 100</h3><div class="chart" id="cm2"></div></div></div>`;
+    if(LEG){ const ys=common.slice().reverse(); const col=["#257de0","#f47230"];
+      const S1=[A,B].map((o,i)=>({name:o.name.slice(0,28),color:col[i],pts:ys.filter(y=>rat(o.doc,y,"opm")!=null).map(y=>[y+"-12-31",rat(o.doc,y,"opm")*100])})).filter(s=>s.pts.length);
+      if(S1.length) LEG.lineChart(document.getElementById("cm1"),S1,{fmt:v=>v.toFixed(1)+"%",height:240,xTicks:ys.map(y=>[y+"-12-31","FY"+y]),markers:true,xPadDays:70});
+      const base=o=>abs(byYear(o.doc,"revenue",ys[0]));
+      LEG.barChart(document.getElementById("cm2"),ys.map(y=>"FY"+y),[A,B].map((o,i)=>({name:o.name,color:col[i],vals:ys.map(y=>{ const f=byYear(o.doc,"revenue",y); return f&&base(o)? abs(f)/base(o)*100:null; })})),{fmt:v=>nf1.format(v),height:240});
+    }
+  };
+  document.getElementById("ca").onchange=ev=>{CMP.a=ev.target.value;draw();}; document.getElementById("cb").onchange=ev=>{CMP.b=ev.target.value;draw();};
+  draw();
+}
+
+/* ---------- Refresh log ---------- */
+function viewRuns(){
+  setNavTo("runs");
+  const st=D.status||{};
+  app.innerHTML=`<h1>Refresh log</h1><p class="sub">Every run records each source checked, when it was attempted, whether it succeeded, and what changed. Source publication dates are kept separately from retrieval times on company pages.</p>
+  <div class="card"><h2>Source status</h2><table class="t vt"><thead><tr><th class="l">Source</th><th class="l">Last attempt</th><th class="l">Last successful check</th><th class="l">Last result</th><th class="l">Last change</th></tr></thead><tbody>
+  ${Object.entries(st).sort((a,b)=>(b[1].lastAttempt||"").localeCompare(a[1].lastAttempt||"")).map(([k,s])=>`<tr><td class="l wrap"><b>${e(s.label||k)}</b><div class="small mono">${e(k)}</div></td><td class="l">${dt(s.lastAttempt)}</td><td class="l">${dt(s.lastSuccess)}</td><td class="l">${resPill(s.lastResult)}${s.lastError?`<div class="small">${e(s.lastError)}</div>`:""}</td><td class="l">${dt(s.lastChange)}</td></tr>`).join("")||`<tr><td class="l note" colspan="5">No sources checked yet.</td></tr>`}</tbody></table></div>
+  ${(D.runs||[]).map(r=>`<div class="card mt"><h2 style="margin-bottom:4px">${e(r.operation)} — ${e(r.target)}</h2><div class="kv small">Run ${e(r.id)} · started ${dt(r.startedAt)} · finished ${dt(r.finishedAt)}</div>
+    <table class="t vt mt"><thead><tr><th class="l">Source checked</th><th class="l">Attempted</th><th class="l">Result</th><th>Added</th><th>Changed</th><th>Unchanged</th><th>Filings found (new)</th></tr></thead><tbody>
+    ${(r.sources||[]).map(s=>`<tr><td class="l wrap">${s.url?`<a href="${e(String(s.url).split(" ")[0])}" target="_blank" rel="noopener">${e(s.label)}</a>`:e(s.label)}${s.issuerId?` · <a href="#issuer/${e(s.issuerId)}">company page</a>`:""}</td><td class="l">${dt(s.attemptedAt)}</td><td class="l">${resPill(s.result)}${s.error?`<div class="small">${e(s.error)}</div>`:""}</td><td>${nf0.format(s.added||0)}</td><td>${nf0.format(s.changed||0)}</td><td>${nf0.format(s.unchanged||0)}</td><td>${s.filingsFound?nf0.format(s.filingsFound)+" ("+nf0.format(s.filingsNew||0)+")":"—"}</td></tr>`).join("")}</tbody></table></div>`).join("")}`;
+}
+function resPill(r){ return `<span class="pill ${r==="check failed"?"bad":r==="changed"?"ok":"muted"}">${e(r||"—")}</span>`; }
+
+/* ---------- router ---------- */
+function bindGo(){ app.querySelectorAll("[data-go]").forEach(c=>{ c.onclick=ev=>{ if(ev.target.closest("a")) return; location.hash=c.dataset.go; }; }); }
+function route(){
+  const TIPEL=document.getElementById("tip"); if(TIPEL) TIPEL.style.display="none";
+  const h=decodeURIComponent((location.hash||"#markets").slice(1));
+  if(h.startsWith("saved/")&&LEG){ setNavTo("saved"); const p=h.split("/"); if(p[1]==="company") LEG.viewCompany(p[2]); else if(p[1]==="compare") LEG.viewCompare(); else LEG.viewOverview(); }
+  else if(h.startsWith("market/")) viewMarket(h.split("/")[1]);
+  else if(h.startsWith("issuer/")) viewIssuer(h.slice(7));
+  else if(h==="compare") viewCompare();
+  else if(h==="runs") viewRuns();
+  else viewMarkets();
+  // legacy pages use data-go / hash links internally; re-bind their saved/* targets
+  window.scrollTo(0,0);
+}
+document.getElementById("asof").textContent=`Data built ${dt(D.generatedAt)} · offline copy`;
+window.addEventListener("hashchange",route);
+route();
+
+</script>
+</body>
+</html>

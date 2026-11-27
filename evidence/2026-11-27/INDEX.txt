@@ -1,0 +1,13 @@
+Discovery test, 27 Nov 2026 - Juhayna Food Industries (JUFO), Cleopatra Hospital (CLHO), Palm Hills Developments (PHDC)
+starting-coverage.txt                 coverage recorded before any change (no ticker, website, price, filings or figures)
+01-before-*-reconstructed.png         starting state re-rendered from a copy of the database with that state restored
+                                      (the screenshots taken at the start were not written to disk)
+02-after-*-profile.png                company pages after Extract & Update
+03-*-financial-coverage.png           per-period coverage panel (extracted / awaiting review / missing)
+04-extraction-result-cleopatra-*.png  run panel: first discovery run, then re-run reusing the saved source (no re-read, no OCR)
+05-source-trace-*.png                 figure -> document, PDF page, line, column, method
+06-extracted-lines-palmhills-FY2025   every line as printed, mapped metric, flagged cells
+07-egypt-market-coverage-filter.png   Egypt directory filtered to "Verified financials"
+07-egx30-constituents.png             EGX30 page; constituent rows link to the exact issuer
+08-source-page-*.png                  the original PDF pages behind the traced figures
+restart-persistence-check.txt         facts, filings, runs, prices and saved sources identical after an app restart

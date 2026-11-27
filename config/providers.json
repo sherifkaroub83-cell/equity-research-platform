@@ -1,0 +1,19 @@
+{
+  "_note": "Provider switches and per-market priority. Add a provider module in app/providers/, register it, then list it here - screens pick it up automatically.",
+  "providers": {
+    "yahoo": {"enabled": true},
+    "stockanalysis": {"enabled": true},
+    "mubasher": {"enabled": true},
+    "sec": {"enabled": true},
+    "disclosures": {"enabled": true},
+    "egx-notices": {"enabled": true},
+    "wikipedia": {"enabled": true},
+    "feeds": {"enabled": true},
+    "issuer-pages": {"enabled": true},
+    "website": {"enabled": true}
+  },
+  "priority": {
+    "quote": {"EG": ["stockanalysis", "yahoo"], "SA": ["yahoo", "stockanalysis"], "AE": ["yahoo", "stockanalysis"], "US": ["yahoo", "stockanalysis"]},
+    "history": {"EG": ["stockanalysis", "yahoo"], "SA": ["yahoo", "stockanalysis"], "AE": ["yahoo", "stockanalysis"], "US": ["yahoo", "stockanalysis"]}
+  }
+}

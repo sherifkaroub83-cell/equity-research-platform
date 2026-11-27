@@ -1,0 +1,79 @@
+{
+ "EG-EGS48031C016": {
+  "name": "Telecom Egypt",
+  "label": "Telecom Egypt investor relations – Financial Statements",
+  "page": "https://ir.te.eg/en/FinancialInformation/FinancialStatements/2026",
+  "pages": [
+   "https://ir.te.eg/en/FinancialInformation/FinancialStatements/{year}"
+  ],
+  "periodPattern": "\\b(Q[1-4]|FY)\\s*(20\\d\\d)\\b",
+  "documentPattern": "EAS_Consolidated_Statement",
+  "documentLabel": "EAS consolidated financial statements (English translation)",
+  "basis": "consolidated (Egyptian Accounting Standards; English translation from Arabic)",
+  "fyeMonth": 12,
+  "registeredAt": "2026-11-26",
+  "note": "Manual source registration: EGX company pages are protected by a bot challenge, so the issuer's own IR page is used. Discovery of new PDFs on this page and their extraction are repeatable; the page itself was registered by hand.",
+  "documents": [
+   {
+    "pattern": "IFRS_Consolidated_Statement",
+    "label": "IFRS consolidated financial statements",
+    "basis": "consolidated (IFRS)"
+   },
+   {
+    "pattern": "EAS_Consolidated_Statement",
+    "label": "EAS consolidated financial statements",
+    "basis": "consolidated (Egyptian Accounting Standards; English translation from Arabic)"
+   }
+  ]
+ },
+ "EG-EGS305I1C011": {
+  "name": "Edita Food Industries",
+  "label": "Edita investor relations - Results Center",
+  "page": "https://ir.edita.com.eg/en/results-center",
+  "pages": [
+   "https://ir.edita.com.eg/en/results-center"
+  ],
+  "periodIn": "linkText",
+  "periodPattern": "\\b([1-4]Q)\\s*(20\\d\\d)\\b",
+  "documents": [
+   {
+    "pattern": "Consolidated Financial Statements \\(EAS\\)",
+    "label": "EAS consolidated financial statements",
+    "basis": "consolidated (Egyptian Accounting Standards)"
+   },
+   {
+    "pattern": "Consolidated Financial Statements \\(IFRS\\)",
+    "label": "IFRS consolidated financial statements",
+    "basis": "consolidated (IFRS)"
+   },
+   {
+    "pattern": "Earnings Release",
+    "label": "Earnings release (issuer results summary)",
+    "basis": "consolidated - issuer earnings release"
+   }
+  ],
+  "fyeMonth": 12,
+  "registeredAt": "2026-11-26",
+  "note": "Manual source registration: EGX company pages are bot-protected, so the issuer's own IR Results Center is used. New PDFs listed on this page are discovered and read automatically; the page itself was registered by hand. \"4Q\" statements are the annual statements."
+ },
+ "EG-EGS95001C011": {
+  "name": "Orascom Construction PLC",
+  "label": "Orascom Construction investor updates - Financial Reports",
+  "page": "https://orascom.com/investors-updates/?_sfm_financial_reports_year=2026",
+  "pages": [
+   "https://orascom.com/investors-updates/?_sfm_financial_reports_year={year}"
+  ],
+  "periodIn": "linkText",
+  "periodPattern": "\\b(FY|9M|H1|Q[1-4])\\b\\s*(20\\d\\d)?",
+  "documents": [
+   {
+    "pattern": "(Audited|Reviewed) Financial Statements",
+    "label": "IFRS consolidated financial statements",
+    "basis": "consolidated (IFRS)"
+   }
+  ],
+  "fyeMonth": 12,
+  "registeredAt": "2026-11-26",
+  "note": "Manual source registration: EGX company pages are bot-protected, so the issuer's own investor page is used (Orascom Construction PLC is listed on EGX and Nasdaq Dubai; it reports in USD under IFRS). New PDFs listed for the current and previous year are discovered and read automatically; the page itself was registered by hand. Where the link text has no year, the year of the page filter is used."
+ }
+}

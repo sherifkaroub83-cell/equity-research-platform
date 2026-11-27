@@ -1,0 +1,1 @@
+{'ticker': None, 'website': None, 'quote': False, 'facts': 0, 'filings': 0, 'people': 0}

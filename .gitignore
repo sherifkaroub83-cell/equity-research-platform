@@ -1,0 +1,16 @@
+# downloaded third-party documents and raw provider responses (re-fetched by Extract & Update)
+data/docs/
+data/raw/
+data/cache/
+data/inbox/
+data/logs/
+# SQLite runtime files (the database itself is committed after a checkpoint)
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.claude/settings.local.json

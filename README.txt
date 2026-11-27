@@ -1,0 +1,80 @@
+EQUITY RESEARCH DESK - how to use
+=================================
+
+START
+  Double-click START.cmd. It starts the local app and opens http://127.0.0.1:8765/ .
+  Close the black window to stop it. Data lives in data\research.db (SQLite) and survives restarts.
+  First start imports the existing JSON data (listings, issuer files, stc/Mobily snapshot, run log)
+  with original dates and sources. Market data older than 6 hours is refreshed in the background.
+
+JOURNEY
+  Markets (Egypt / Saudi Arabia / UAE / USA) -> Index -> Company, with Search (press /) and Compare everywhere.
+  On a company page, "Extract & Update" starts a real run: resolve identity -> quotes -> price history ->
+  disclosures -> figures -> validation -> profile -> leadership -> save. Progress shows live in a side
+  panel; you can keep browsing (Activity button). A second click opens the running run.
+
+WHERE THINGS ARE
+  app\                 Python app (FastAPI + SQLite). app\providers\ = one module per data source.
+  config\providers.json        enable/disable providers, per-market priority
+  config\issuer-sources.json   registered issuer IR pages for statement PDFs (Egypt)
+  config\issuer-pages.json     official leadership/ownership pages (verified on every run)
+  config\index-sources.json    official EGX index review notices (add each new review here)
+  config\feeds.json            RSS/Atom feeds
+  data\raw\           raw copy of every response read (audit trail)
+  config\research-sources.json trusted press sites searched by the research step
+  data\docs\          downloaded statement PDFs (figures trace to page + line)
+  engine\              the earlier PowerShell extractor - still used for exchange disclosures + OCR
+  START-HERE.html      the earlier static dashboard (still rebuilt by the engine)
+
+KNOWN GAPS (shown in the app)
+  - egx.com.eg and saudiexchange.sa block automated access; EGX index membership is read from EGX's
+    official review notices (republished copies), so EGX30/EGX70 EWI/EGX100 EWI membership is partial
+    (members unchanged since Feb 2025 are not listed). No constituents for TASI, NomuC, FADGI, DFMGI, DJIA.
+  - EGX30/TASI long history is not available from Yahoo (latest bar only); Mubasher gives ~3 months.
+  - ADX company roster not retrieved (ADX API requires a website token).
+  - Statement figures for Egypt come from automatic IR discovery (below); issuers without a findable
+    IR page still have prices/profile only.
+  - No general web-search API is configured (Brave/Bing need a key; DuckDuckGo challenges bots), so press
+    research uses the public search of the publishers in config\research-sources.json plus Google News
+    RSS headlines (headline leads only - never used as figures).
+
+AUTOMATIC STATEMENT DISCOVERY (Egypt, no configuration)
+  For an EGX company with no entry in config\issuer-sources.json, Extract & Update now:
+    1. takes the ISIN-verified company website from the profile step;
+    2. crawls its investor pages (Arabic/English links, ir./investors. sub-domains, portals on other
+       domains only when the issuer's own site links to them) - app\discovery.py;
+    3. picks the latest annual and latest interim financial statements (consolidated preferred);
+    4. downloads the PDF to data\docs\<issuer>\, checks the document names the issuer, reads the
+       primary statements from the text layer (Windows OCR only for scanned pages, cached), and
+       accepts a value only when its column heading resolves to the period - app\statements.py;
+    5. checks statement relationships; anything uncertain is stored as "awaiting review", never as a figure.
+  The page that listed the documents is saved (Reporting sources panel) and checked first next time;
+  unchanged documents (same SHA-256) are not re-read and OCR is not repeated. You can paste an IR or
+  report URL in "Reporting sources" as a fallback. Configured URLs still override discovery.
+  Evidence of the 27 Nov 2026 test (3 companies): evidence\2026-11-27\ (re-capture: python evidence\capture.py)
+
+RESEARCH, ARABIC FILINGS, RETRY (27 Nov 2026, second session)
+  Extract & Update (Egypt) now also runs a "research" step - app\research.py:
+    - data provider: S&P Global Market Intelligence figures via stockanalysis.com (annual + quarterly)
+      compared with the extracted statements (0.05% rounding tolerance);
+    - financial press: Al Borsa News, Amwal Al Ghad (Arabic), Enterprise, Daily News Egypt (English),
+      searched in Arabic and English; each article is opened and a figure is kept only with the
+      sentence it came from, when that sentence names the company and states the period;
+      comparative ("compared with") amounts go to the prior period; forecasts are marked "estimate";
+    - each item: source, period, units, publication/observation date, kind (published / calculated /
+      estimate) and a check result: consistent / differs (definition) / conflict / new. Conflicts are
+      kept and shown, not resolved silently. Add or remove sites in config\research-sources.json.
+  Arabic statements: Arabic headings, Arabic-Indic digits, Arabic dates/months, units and right-to-left
+  columns are read; the issuer's Arabic name is verified from its own website and the filing's title
+  page and stored with that evidence (company header shows "verified Arabic legal name").
+  Extractor versions: every filing and figure records the extractor version (now v4). A run re-reads
+  saved documents (and cached OCR) whose result was partial / awaiting review / older version.
+  "Retry extraction" (company page gap alert, or Financial coverage row) re-runs one filing now.
+  Accepted figures are never deleted by a retry: a different later reading marks them "disputed" (?)
+  until a validated value replaces them; every change goes to the Corrections log with its reason.
+  Acceptance (v4): text-layer values pass unless a statement identity fails; OCR values need a passing
+  identity (e.g. assets = liabilities + equity) or the same figure in another filing.
+  "Extracted & checked" means automated checks only; "reviewed by a person" is set only from the figure's
+  trace drawer (Mark reviewed / Reject).
+  Diagnose one filing: python -m app.diagnose <filing_id> [income|balance|cashflow]
+  Evidence: evidence\2026-11-27b\ (see INDEX.txt; re-capture: python evidence\capture_b.py)

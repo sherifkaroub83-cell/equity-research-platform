@@ -1,0 +1,30 @@
+{
+  "_note": "Official issuer pages used for leadership biographies and ownership statements. Every claim is re-verified against the live page text on each extraction run (sinceText / quote must appear verbatim).",
+  "issuers": {
+    "EG-EGS48031C016": {
+      "people": [
+        {
+          "person": "Tamer El Mahdi",
+          "role": "Managing Director & Chief Executive Officer",
+          "bioUrl": "https://te.eg/en/web/guest/w/tamer-el-mahdi",
+          "since": "2025-09-30",
+          "sinceText": "announced the appointment of Tamer El Mahdi as Managing Director and Chief Executive Officer",
+          "sinceUrl": "https://ir.te.eg/en/CorporateNews/PressRelease/230/Telecom-Egypt-Announces-Board-and-Executive-Leadership-Changes",
+          "sinceLabel": "Telecom Egypt press release, 30 September 2025"
+        },
+        {
+          "person": "Lobna Helal",
+          "role": "Chair of the Board of Directors",
+          "bioUrl": "https://te.eg/en/web/guest/w/lobna-helal",
+          "since": "2025-03",
+          "sinceText": "assumed the role of Chair of Telecom Egypt’s Board of Directors in March 2025",
+          "sinceLabel": "Telecom Egypt board biography"
+        }
+      ],
+      "formerPeople": [
+        {"person": "Mohamed Nasr", "role": "Managing Director & Chief Executive Officer", "until": "2025-09-30", "url": "https://ir.te.eg/en/CorporateNews/PressRelease/230/Telecom-Egypt-Announces-Board-and-Executive-Leadership-Changes", "quote": "succeeding Mohamed Nasr, who has stepped down"}
+      ],
+      "holders": []
+    }
+  }
+}

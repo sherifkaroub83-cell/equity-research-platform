@@ -1,0 +1,943 @@
+"""Extraction orchestrator: one click = one run with visible, ordered stages.
+
+A run never overwrites verified data with nothing: a failed source leaves the last good values in
+place and is reported as failed. Each data domain (prices / financials / company) keeps its own
+freshness, so refreshing a quote never makes older statements look newly verified.
+"""
+import json
+import re
+import threading
+import traceback
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+from . import db, importer, providers
+from .db import now_iso
+from .net import FetchError
+
+_active = {}          # issuer_id -> run_id
+_active_lock = threading.Lock()
+
+
+# ----------------------------------------------------------------------------- run bookkeeping
+class Run:
+    def __init__(self, issuer_id, scope, plan):
+        self.id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+        self.issuer_id = issuer_id
+        self.scope = scope
+        self.changes = []
+        self.notes = []
+        self.outcome = {}
+        con = db.conn()
+        with db.write_lock():
+            con.execute("INSERT INTO extraction_run(id,issuer_id,scope,status,started_at) VALUES(?,?,?,?,?)", (self.id, issuer_id, scope, "running", now_iso()))
+            for i, (stage, provider, label, url) in enumerate(plan):
+                con.execute("INSERT INTO run_step(run_id,seq,stage,provider,label,url,status) VALUES(?,?,?,?,?,?,?)", (self.id, i, stage, provider, label, url, "pending"))
+            con.commit()
+        self.plan = plan
+
+    def seq(self, stage, provider=None):
+        for i, (s, p, _, _) in enumerate(self.plan):
+            if s == stage and (provider is None or p == provider):
+                return i
+        return None
+
+    def add_step(self, stage, provider, label, url=None):
+        con = db.conn()
+        with db.write_lock():
+            n = con.execute("SELECT COALESCE(MAX(seq),-1)+1 FROM run_step WHERE run_id=?", (self.id,)).fetchone()[0]
+            con.execute("INSERT INTO run_step(run_id,seq,stage,provider,label,url,status) VALUES(?,?,?,?,?,?,?)", (self.id, n, stage, provider, label, url, "pending"))
+            con.commit()
+        self.plan.append((stage, provider, label, url))
+        return n
+
+    def begin(self, seq, detail=None, url=None):
+        con = db.conn()
+        with db.write_lock():
+            con.execute("UPDATE run_step SET status='running', started_at=?, detail=COALESCE(?,detail), url=COALESCE(?,url) WHERE run_id=? AND seq=?", (now_iso(), detail, url, self.id, seq))
+            con.commit()
+
+    def detail(self, seq, detail):
+        con = db.conn()
+        with db.write_lock():
+            con.execute("UPDATE run_step SET detail=? WHERE run_id=? AND seq=?", (detail, self.id, seq))
+            con.commit()
+
+    def end(self, seq, status, detail=None, counts=None, url=None):
+        con = db.conn()
+        with db.write_lock():
+            con.execute("UPDATE run_step SET status=?, finished_at=?, detail=COALESCE(?,detail), counts=?, url=COALESCE(?,url) WHERE run_id=? AND seq=?",
+                        (status, now_iso(), detail, json.dumps(counts) if counts else None, url, self.id, seq))
+            con.commit()
+
+    def change(self, domain, item, change, old=None, new=None, ref=None):
+        self.changes.append((domain, item, change, old, new, ref))
+
+    def flush_changes(self):
+        con = db.conn()
+        with db.write_lock():
+            for c in self.changes:
+                con.execute("INSERT INTO run_change(run_id,domain,item,change,old_value,new_value,ref) VALUES(?,?,?,?,?,?,?)",
+                            (self.id, c[0], str(c[1]), c[2], None if c[3] is None else str(c[3]), None if c[4] is None else str(c[4]), c[5]))
+            con.commit()
+        self.changes = []
+
+    def finish(self, status, text, summary):
+        self.flush_changes()
+        con = db.conn()
+        with db.write_lock():
+            con.execute("UPDATE run_step SET status='skipped', finished_at=? WHERE run_id=? AND status IN ('pending','running')", (now_iso(), self.id))
+            con.execute("UPDATE extraction_run SET status=?, finished_at=?, summary_text=?, summary=? WHERE id=?", (status, now_iso(), text, json.dumps(summary), self.id))
+            con.commit()
+
+
+def fresh(iid, domain, ok, changed, result, error=None):
+    t = now_iso()
+    con = db.conn()
+    with db.write_lock():
+        con.execute(
+            """INSERT INTO freshness(issuer_id,domain,last_attempt,last_success,last_change,last_result,last_error) VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(issuer_id,domain) DO UPDATE SET last_attempt=excluded.last_attempt,
+               last_success=COALESCE(excluded.last_success, freshness.last_success),
+               last_change=COALESCE(excluded.last_change, freshness.last_change), last_result=excluded.last_result, last_error=excluded.last_error""",
+            (iid, domain, t, t if ok else None, t if (ok and changed) else None, result, error))
+        con.commit()
+
+
+def src(provider, kind, url, label, raw=None, h=None, status=200, note=None):
+    con = db.conn()
+    with db.write_lock():
+        sid = db.add_source(provider, kind, url, label, http_status=status, content_hash=h, note=(note or "") + (f" raw:{raw}" if raw else ""), con=con)
+        con.commit()
+    return sid
+
+
+# ----------------------------------------------------------------------------- helpers
+def primary_listing(iid):
+    return db.row("SELECT * FROM listing WHERE issuer_id=? ORDER BY is_primary DESC, (ticker IS NULL), id LIMIT 1", (iid,))
+
+
+LEGAL = {"s", "a", "e", "sae", "co", "company", "the", "for", "and", "of", "plc", "pjsc", "psc", "corp", "corporation", "inc", "ltd", "limited", "egypt", "misr"}
+
+
+def norm_name(s):
+    s = (s or "").lower().replace("&", " and ")
+    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    toks = []
+    for t in s.split():
+        if t in LEGAL:
+            continue
+        if len(t) > 4 and t.endswith("s") and not t.endswith("ss"):
+            t = t[:-1]
+        toks.append(t)
+    return toks
+
+
+def name_score(a, b):
+    """Jaccard similarity of distinctive name tokens (legal words removed, plurals folded)."""
+    ta, tb = norm_name(a), norm_name(b)
+    A, B = set(ta), set(tb)
+    if not A or not B:
+        return 0.0
+    j = len(A & B) / len(A | B)
+    if ta[0] == tb[0]:
+        j = min(1.0, j + 0.15)
+    return j
+
+
+def market_latest_date(market):
+    r = db.scalar("SELECT MAX(substr(q.obs_time,1,10)) FROM index_quote q JOIN stock_index i ON i.id=q.index_id WHERE i.market=?", (market,))
+    return r
+
+
+def set_symbol(listing_id, provider, sym, resolution=None):
+    l = db.row("SELECT symbols, resolution FROM listing WHERE id=?", (listing_id,))
+    syms = json.loads(l["symbols"] or "{}")
+    syms[provider] = sym
+    res = json.loads(l["resolution"] or "{}")
+    if resolution:
+        res[provider] = resolution
+    con = db.conn()
+    with db.write_lock():
+        con.execute("UPDATE listing SET symbols=?, resolution=? WHERE id=?", (json.dumps(syms), json.dumps(res), listing_id))
+        con.commit()
+
+
+# ----------------------------------------------------------------------------- stages
+def stage_resolve(run, iss, lst):
+    seq = run.seq("resolve")
+    run.begin(seq)
+    market = iss["market"]
+    notes = []
+    if not lst:
+        run.end(seq, "failed", "No exchange listing on record for this issuer")
+        return None
+    if market == "EG" and not lst.get("ticker"):
+        sa = providers.get("stockanalysis")
+        run.detail(seq, "Ticker not on the EGX roster - matching the roster name to the provider's EGX symbol list, then verifying the ISIN")
+        try:
+            tl = sa.ticker_list("EG-EGX")
+            cands = sorted(((name_score(lst["name"], it["name"]), it) for it in tl["items"]), key=lambda x: -x[0])[:4]
+            verified = None
+            for score, it in cands:
+                if score < 0.34:
+                    break
+                probe = dict(lst, ticker=it["ticker"])
+                prof = sa.profile(probe)
+                if prof.get("isin") and prof["isin"].upper() == (lst.get("isin") or "").upper():
+                    verified = (it, prof, score)
+                    break
+                notes.append(f"{it['ticker']} rejected: ISIN {prof.get('isin')} does not match roster ISIN {lst.get('isin')}")
+            if verified:
+                it, prof, score = verified
+                con = db.conn()
+                with db.write_lock():
+                    con.execute("UPDATE listing SET ticker=? WHERE id=?", (it["ticker"], lst["id"]))
+                    con.commit()
+                set_symbol(lst["id"], "stockanalysis", it["ticker"], {"method": "name match + ISIN verified on provider profile", "score": round(score, 2), "isin": prof["isin"], "at": now_iso(), "url": prof["url"]})
+                lst = db.row("SELECT * FROM listing WHERE id=?", (lst["id"],))
+                run.change("identity", "ticker", "added", None, it["ticker"], f"ISIN {prof['isin']} verified on {prof['url']}")
+                notes.insert(0, f"Ticker {it['ticker']} resolved and ISIN {prof['isin']} verified")
+            else:
+                run.end(seq, "failed", "Could not resolve a ticker whose ISIN matches the EGX roster. " + "; ".join(notes))
+                return lst
+        except FetchError as e:
+            run.end(seq, "failed", f"Ticker resolution failed: {e}")
+            return lst
+    cur = lst.get("currency")
+    msg = f"{iss['name']} · {lst['exchange_code'].split('-', 1)[1]} {lst.get('ticker') or '(no ticker)'} · ISIN {lst.get('isin') or 'n/a'} · trading currency {cur}"
+    if iss.get("reporting_currency") and iss["reporting_currency"] != cur:
+        msg += f" · reports in {iss['reporting_currency']}"
+    run.end(seq, "ok", msg + (". " + "; ".join(notes) if notes else ""))
+    return lst
+
+
+def stage_quotes(run, iss, lst):
+    market = iss["market"]
+    got = []
+    changed = False
+    for p in providers.for_capability("quote", market):
+        seq = run.seq("quote", p.id)
+        if seq is None:
+            continue
+        run.begin(seq)
+        try:
+            if p.id == "yahoo":
+                sym = p.symbol_for(lst)
+                if not sym:
+                    run.end(seq, "skipped", "No Yahoo symbol for this listing")
+                    continue
+                d = p.chart(sym, rng="5d")
+                q = {"url": d["url"], "price": d["price"], "prev_close": d["prev_close"], "obs_time": d["obs_time"], "trade_date": d["trade_date"],
+                     "currency": d["currency"], "delay": "delayed / end-of-day", "raw": d["raw"], "hash": d["hash"]}
+            else:
+                q = p.quote(lst)
+            if q.get("price") is None:
+                raise FetchError("No price in response")
+            # validation: currency, staleness
+            reason = None
+            if q.get("currency") and lst.get("currency") and q["currency"] != lst["currency"] and not (q["currency"] == "USD" and market == "US"):
+                reason = f"currency {q['currency']} differs from listing currency {lst['currency']}"
+            latest = market_latest_date(market) or date.today().isoformat()
+            if q.get("trade_date") and q["trade_date"] < (date.fromisoformat(latest[:10]) - timedelta(days=10)).isoformat():
+                reason = f"stale: last trade {q['trade_date']} while the market traded on {latest}"
+            sid = src(p.id, "quote", q["url"], f"{p.name} quote", q.get("raw"), q.get("hash"))
+            chg = q.get("change")
+            if chg is None and q.get("prev_close"):
+                chg = q["price"] - q["prev_close"]
+            pct = q.get("change_pct")
+            if pct is None and q.get("prev_close"):
+                pct = (q["price"] / q["prev_close"] - 1) * 100
+            con = db.conn()
+            with db.write_lock():
+                exist = con.execute("SELECT id, price FROM quote WHERE listing_id=? AND provider=? AND obs_time=?", (lst["id"], p.id, q["obs_time"])).fetchone()
+                if not exist:
+                    con.execute("""INSERT INTO quote(listing_id,price,prev_close,change,change_pct,currency,obs_time,trade_date,delay,market_state,provider,source_id,retrieved_at,accepted,reject_reason)
+                                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                (lst["id"], q["price"], q.get("prev_close"), chg, pct, q.get("currency") or lst["currency"], q["obs_time"], q.get("trade_date"), q.get("delay"),
+                                 q.get("market_state"), p.id, sid, now_iso(), 0 if reason else 1, reason))
+                con.commit()
+            if q.get("market_cap"):
+                db.kv_set(f"mcap:{iss['id']}", {"value": q["market_cap"], "currency": q.get("currency"), "at": q["obs_time"], "provider": p.id, "url": q["url"]})
+            if reason:
+                run.change("quote", f"{p.id} quote", "rejected", None, q["price"], reason)
+                run.end(seq, "rejected", f"Rejected {q['price']} {q.get('currency') or ''}: {reason}. Observation stored as rejected; not shown as the price.", url=q["url"])
+                continue
+            label = f"{q['price']:,.2f} {q.get('currency') or ''} ({q.get('trade_date')})"
+            if exist:
+                run.change("quote", f"{p.id} quote", "unchanged", exist["price"], q["price"], q["url"])
+                run.end(seq, "unchanged", f"{label} - already stored for this observation time", url=q["url"])
+            else:
+                changed = True
+                run.change("quote", f"{p.id} quote", "added", None, q["price"], q["url"])
+                run.end(seq, "ok", f"{label} - new observation", url=q["url"])
+            got.append((p.id, q))
+        except Exception as e:
+            run.end(seq, "failed", str(e)[:300])
+    # cross-check
+    if len(got) >= 2:
+        (a, qa), (b, qb) = got[0], got[1]
+        if qa.get("trade_date") == qb.get("trade_date") and abs(qa["price"] / qb["price"] - 1) > 0.03:
+            run.notes.append(f"Quote disagreement for {qa['trade_date']}: {a} {qa['price']} vs {b} {qb['price']} - kept both observations")
+    ok = bool(got)
+    fresh(iss["id"], "prices", ok, changed, ("changed" if changed else "checked, no change") if ok else "check failed")
+    return got, changed
+
+
+def _store_bars(lst_id, provider, bars, sid):
+    t = now_iso()
+    added = 0
+    con = db.conn()
+    with db.write_lock():
+        for b in bars:
+            cur = con.execute("INSERT OR IGNORE INTO price_bar(listing_id,d,open,high,low,close,adj_close,volume,provider,source_id,first_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                              (lst_id, b["d"], b.get("o"), b.get("h"), b.get("l"), b["c"], b.get("a"), b.get("v"), provider, sid, t))
+            added += cur.rowcount
+        con.commit()
+    return added
+
+
+def stage_history(run, iss, lst):
+    market = iss["market"]
+    any_ok = False
+    total_added = 0
+    for p in providers.for_capability("history", market):
+        seq = run.seq("history", p.id)
+        if seq is None:
+            continue
+        run.begin(seq)
+        try:
+            if p.id == "yahoo":
+                sym = p.symbol_for(lst)
+                if not sym:
+                    run.end(seq, "skipped", "No Yahoo symbol")
+                    continue
+                d = p.chart(sym, rng="10y")
+                bars = d["bars"]
+                latest = market_latest_date(market) or date.today().isoformat()
+                stale_note = ""
+                if bars and bars[-1]["d"] < (date.fromisoformat(latest[:10]) - timedelta(days=10)).isoformat():
+                    stale_note = f" Series ends {bars[-1]['d']} (provider stopped updating); older bars kept as history."
+                sid = src(p.id, "history", d["url"], f"{p.name} daily history {sym}", d["raw"], d["hash"])
+                added = _store_bars(lst["id"], p.id, bars, sid)
+                con = db.conn()
+                with db.write_lock():
+                    for dv in d["dividends"]:
+                        con.execute("INSERT OR IGNORE INTO corporate_action(listing_id,d,kind,value,detail,provider,source_id) VALUES(?,?,?,?,?,?,?)", (lst["id"], dv["d"], "dividend", dv["amount"], f"Cash dividend {dv['amount']}", p.id, sid))
+                    for sp in d["splits"]:
+                        con.execute("INSERT OR IGNORE INTO corporate_action(listing_id,d,kind,value,detail,provider,source_id) VALUES(?,?,?,?,?,?,?)", (lst["id"], sp["d"], "split", sp["value"], f"Split {sp['ratio']}", p.id, sid))
+                    con.commit()
+            else:
+                d = p.history(lst)
+                bars = d["bars"]
+                stale_note = ""
+                sid = src(p.id, "history", d["url"], f"{p.name} daily history", d["raw"], d["hash"])
+                added = _store_bars(lst["id"], p.id, bars, sid)
+            total_added += added
+            any_ok = True
+            rng = f"{bars[0]['d']} → {bars[-1]['d']}" if bars else "no bars"
+            run.end(seq, "ok" if added else "unchanged", f"{len(bars)} daily bars ({rng}); {added} new, {len(bars) - added} already stored.{stale_note}", {"added": added, "unchanged": len(bars) - added}, url=d["url"])
+            if added:
+                run.change("price", f"{p.id} daily bars", "added", None, added, d["url"])
+        except Exception as e:
+            run.end(seq, "failed", str(e)[:300])
+    # cross-check providers on overlapping dates
+    r = db.rows("""SELECT a.d, a.close ca, b.close cb, a.provider pa, b.provider pb FROM price_bar a JOIN price_bar b ON a.listing_id=b.listing_id AND a.d=b.d AND a.provider<b.provider
+                   WHERE a.listing_id=? AND a.d >= date('now','-400 day')""", (lst["id"],))
+    from .analytics import split_factor
+    splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
+    adj_n = 0
+    for x in r:  # stockanalysis history is split-adjusted, Yahoo closes are as traded
+        f = split_factor(splits, x["d"])
+        if f != 1 and x["pb"] == "yahoo" and abs(x["cb"] / f / x["ca"] - 1) <= 0.01:
+            x["cb"] = x["cb"] / f
+            adj_n += 1
+    if adj_n:
+        run.notes.append(f"{adj_n} closes differ only by a recorded share split/bonus issue (compared after split adjustment)")
+    if r:
+        bad = [x for x in r if x["cb"] and abs(x["ca"] / x["cb"] - 1) > 0.01]
+        msg = f"Price cross-check: {len(r) - len(bad)} of {len(r)} overlapping daily closes agree within 1% ({r[0]['pa']} vs {r[0]['pb']})"
+        if bad:
+            msg += f"; differences on {', '.join(x['d'] for x in bad[:4])}{'…' if len(bad) > 4 else ''} (the primary provider's close is shown)"
+        run.notes.append(msg)
+    return any_ok, total_added
+
+
+def stage_sec(run, iss):
+    cik = iss.get("cik") or iss["id"].split("-", 1)[1]
+    p = providers.get("sec")
+    s_f = run.seq("filings", "sec")
+    run.begin(s_f)
+    try:
+        sub = p.submissions(cik)
+    except Exception as e:
+        run.end(s_f, "failed", str(e)[:300])
+        fresh(iss["id"], "financials", False, False, "check failed", str(e)[:300])
+        return
+    sid = src("sec", "filing-index", sub["url"], "SEC EDGAR submissions", sub["raw"], sub["hash"])
+    con = db.conn()
+    new = 0
+    t = now_iso()
+    acc_url = {}
+    with db.write_lock():
+        for f in sub["filings"][:120]:
+            acc_url[f["ext_id"]] = f["url"]
+            cur = con.execute("SELECT id FROM filing WHERE issuer_id=? AND url=?", (iss["id"], f["url"])).fetchone()
+            if cur:
+                con.execute("UPDATE filing SET last_seen=? WHERE id=?", (t, cur[0]))
+            else:
+                con.execute("""INSERT INTO filing(issuer_id,ext_id,provider,form,title,period_end,published_at,url,basis,status,first_seen,last_seen,source_id,language)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (iss["id"], f["ext_id"], "sec", f["form"], f["title"], f["period_end"], f["published_at"], f["url"], "consolidated", "located", t, t, sid, "en"))
+                new += 1
+                if f["form"] in ("10-K", "10-Q", "20-F", "10-K/A", "10-Q/A", "8-K"):
+                    run.change("filing", f"{f['form']} filed {f['published_at']}", "added", None, f.get("period_end"), f["url"])
+        if sub.get("website"):
+            con.execute("UPDATE issuer SET website=COALESCE(website, ?) WHERE id=?", (sub["website"], iss["id"]))
+        if sub.get("sic"):
+            con.execute("UPDATE issuer SET industry=COALESCE(industry, ?) WHERE id=?", (sub["sic"], iss["id"]))
+        if sub.get("fye"):
+            con.execute("UPDATE issuer SET fye_month=? WHERE id=?", (int(sub["fye"][:2]), iss["id"]))
+        con.execute("UPDATE issuer SET legal_name=COALESCE(legal_name, ?), reporting_currency=COALESCE(reporting_currency,'USD') WHERE id=?", (sub["name"], iss["id"]))
+        con.commit()
+    run.end(s_f, "ok" if new else "unchanged", f"{len(sub['filings'])} filings listed (10-K, 10-Q, 8-K, proxy…); {new} new since last check", {"added": new, "unchanged": len(sub['filings']) - new}, url=sub["url"])
+
+    s_x = run.seq("figures", "sec")
+    run.begin(s_x)
+    try:
+        fx = p.facts(cik)
+    except Exception as e:
+        run.end(s_x, "failed", str(e)[:300])
+        fresh(iss["id"], "financials", False, False, "check failed", str(e)[:300])
+        return
+    sid2 = src("sec", "figures", fx["url"], "SEC XBRL company facts", fx["raw"], fx["hash"])
+    added = unchanged = changed = 0
+    with db.write_lock():
+        for x in fx["facts"]:
+            furl = acc_url.get(x["accn"])
+            fid = None
+            if furl:
+                r = con.execute("SELECT id FROM filing WHERE issuer_id=? AND url=?", (iss["id"], furl)).fetchone()
+                fid = r[0] if r else None
+            if not fid:
+                base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{x['accn'].replace('-', '')}/"
+                con.execute("""INSERT OR IGNORE INTO filing(issuer_id,ext_id,provider,form,title,published_at,url,basis,status,first_seen,last_seen,source_id)
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (iss["id"], x["accn"], "sec", x["form"], f"{x['form']} filed {x['published_at']}", x["published_at"], base, "consolidated", "figures extracted", t, t, sid2))
+                fid = con.execute("SELECT id FROM filing WHERE issuer_id=? AND url=?", (iss["id"], base)).fetchone()[0]
+                furl = base
+            cur = con.execute("SELECT id,value FROM fin_fact WHERE issuer_id=? AND metric=? AND period_end=? AND duration=? AND basis=? AND doc_key=?",
+                              (iss["id"], x["metric"], x["period_end"], x["duration"], "consolidated", x["accn"])).fetchone()
+            if cur:
+                if abs(cur["value"] - x["value"]) > 1e-6:
+                    con.execute("UPDATE fin_fact SET value=?, last_confirmed=? WHERE id=?", (x["value"], t, cur["id"]))
+                    changed += 1
+                else:
+                    con.execute("UPDATE fin_fact SET last_confirmed=? WHERE id=?", (t, cur["id"]))
+                    unchanged += 1
+                continue
+            con.execute("""INSERT INTO fin_fact(issuer_id,metric,label,period_start,period_end,duration,months,fiscal_year,fiscal_period,value,currency,scale_reported,basis,
+                           filing_id,doc_key,source_id,source_url,table_ref,method,published_at,extracted_at,first_seen,last_confirmed,comparative)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (iss["id"], x["metric"], x["label"], x["period_start"], x["period_end"], x["duration"], x["months"], x["fiscal_year"], x["fiscal_period"],
+                         x["value"], "USD", 1, "consolidated", fid, x["accn"], sid2, furl, x["table_ref"], "SEC XBRL (inline XBRL tagged by the issuer)",
+                         x["published_at"], t, t, t, x.get("comparative", 0)))
+            added += 1
+            if added <= 400:
+                run.change("figure", f"{x['metric']} {x['duration']} {x['period_end']} ({x['form']})", "added", None, x["value"], x["table_ref"])
+        if fx["shares"]:
+            last = sorted(fx["shares"], key=lambda s: s["d"])[-1]
+            con.execute("INSERT OR IGNORE INTO share_count(issuer_id,as_of,shares,kind,source_label,source_url) VALUES(?,?,?,?,?,?)",
+                        (iss["id"], last["d"], last["value"], "outstanding", f"dei:EntityCommonStockSharesOutstanding ({last['form']} filed {last['filed']})", fx["url"]))
+        con.commit()
+    run.outcome["figures"] = {"added": added, "changed": changed, "unchanged": unchanged}
+    run.end(s_x, "ok" if added or changed else "unchanged", f"{added} figures added, {changed} changed, {unchanged} re-confirmed from XBRL facts", {"added": added, "changed": changed, "unchanged": unchanged}, url=fx["url"])
+    fresh(iss["id"], "financials", True, bool(added or changed or new), "changed" if (added or changed or new) else "checked, no change")
+
+
+ENGINE_STAGE = [
+    (re.compile(r"^Checking (.+) \.\.\."), "filings", "Reading disclosure page"),
+    (re.compile(r"trying (.+) \((\d+) documents?\)"), "filings", None),
+    (re.compile(r"PDF (\S+ \d{4}): read (\d+) pages"), "figures", None),
+    (re.compile(r"OCR: read (\d+) scanned"), "figures", None),
+    (re.compile(r"(\d+) of (\d+) target figures found"), "figures", None),
+    (re.compile(r"->\s*(.+)$"), "validate", None),
+]
+
+
+def stage_engine(run, iss, lst):
+    p = providers.get("disclosures")
+    s_f = run.seq("filings", "disclosures")
+    s_x = run.seq("figures", "disclosures")
+    info = p.source_for(iss["id"], lst["exchange_code"] if lst else "")
+    run.begin(s_f, f"Starting extractor for {info['kind']}", info.get("url"))
+    state = {"fig_started": False, "pdfs": 0, "last": ""}
+
+    def on_line(line):
+        l = line.strip()
+        state["last"] = l
+        if l.startswith("Dashboard rebuilt"):
+            return
+        if re.search(r"PDF .*read \d+ pages|OCR: read|target figures found|No new|downloading|Downloading", l):
+            if not state["fig_started"]:
+                run.end(s_f, "ok", "Disclosure list read; documents selected", url=info.get("url"))
+                run.begin(s_x)
+                state["fig_started"] = True
+            if "PDF" in l:
+                state["pdfs"] += 1
+            run.detail(s_x, l)
+        else:
+            run.detail(s_x if state["fig_started"] else s_f, l)
+
+    try:
+        res = p.run(iss["id"], on_line)
+    except Exception as e:
+        run.end(s_f, "failed", f"Extractor could not start: {e}")
+        fresh(iss["id"], "financials", False, False, "check failed", str(e))
+        return
+    doc = res["doc"] or {}
+    lc = doc.get("lastCheck") or {}
+    if not state["fig_started"]:
+        if lc.get("result") == "check failed":
+            run.end(s_f, "failed", lc.get("error") or state["last"])
+        else:
+            run.end(s_f, "ok", state["last"] or "Disclosure list read")
+        run.begin(s_x)
+    if lc.get("result") == "check failed":
+        run.end(s_x, "failed", (lc.get("error") or "Source check failed") + " - previously saved figures are kept")
+        fresh(iss["id"], "financials", False, False, "check failed", lc.get("error"))
+        return
+    if lc.get("result") == "no source":
+        run.end(s_x, "skipped", lc.get("error"))
+        fresh(iss["id"], "financials", False, False, "no source", lc.get("error"))
+        return
+    sid = src("disclosures", "figures", info.get("url"), f"Disclosure extractor: {info['kind']}")
+    con = db.conn()
+    ch = []
+    with db.write_lock():
+        counts = importer.merge_legacy_doc(con, doc, sid, ch, seen_at=lc.get("succeededAt"))
+        con.commit()
+    for c in ch:
+        run.change(*c)
+    run.outcome["figures"] = {"added": counts["facts_added"], "changed": counts["facts_changed"], "unchanged": counts["facts_unchanged"]}
+    run.outcome["filings_new"] = counts["filings_new"]
+    run.end(s_x, "ok" if counts["facts_added"] or counts["facts_changed"] else "unchanged",
+            f"{counts['facts_added']} figures added, {counts['facts_changed']} changed, {counts['facts_unchanged']} unchanged; {counts['filings_seen']} filings known ({counts['filings_new']} new)",
+            {"added": counts["facts_added"], "changed": counts["facts_changed"], "unchanged": counts["facts_unchanged"], "filings_new": counts["filings_new"]})
+    any_change = counts["facts_added"] or counts["facts_changed"] or counts["filings_new"]
+    fresh(iss["id"], "financials", True, bool(any_change), "changed" if any_change else "checked, no change")
+
+
+def stage_validate(run, iss):
+    seq = run.seq("validate")
+    run.begin(seq)
+    from .analytics import reconcile
+    rec = reconcile(iss["id"])
+    c = rec["counts"]
+    parts = [f"{c.get('series', 0)} figure series checked"]
+    for k, label in (("corroborated", "corroborated by more than one document"), ("restated", "restated in a later filing (later value used, original kept)"),
+                     ("basis", "differ only by accounting basis (shown separately)"), ("scale", "scale mismatch resolved"), ("conflict", "genuine conflicts kept for review")):
+        if c.get(k):
+            parts.append(f"{c[k]} {label}")
+    for cf in rec["conflicts"][:20]:
+        run.change("figure", f"{cf['metric']} {cf['period_end']} {cf['duration']}", "conflict", cf["values"][0], cf["values"][1], cf["reason"])
+    run.outcome["validation"] = c
+    run.end(seq, "ok", "; ".join(parts), c)
+
+
+def stage_profile(run, iss, lst):
+    seq = run.seq("profile")
+    if seq is None:
+        return
+    run.begin(seq)
+    p = providers.get("stockanalysis")
+    try:
+        prof = p.profile(lst)
+    except Exception as e:
+        run.end(seq, "failed", f"{e} - saved profile kept")
+        fresh(iss["id"], "company", False, False, "check failed", str(e))
+        return None
+    if lst.get("isin") and prof.get("isin") and prof["isin"].upper() != lst["isin"].upper():
+        run.end(seq, "failed", f"Identity check failed: provider ISIN {prof['isin']} ≠ exchange ISIN {lst['isin']} - profile not saved", url=prof["url"])
+        return None
+    sid = src("stockanalysis", "profile", prof["url"], "Company profile (S&P Global Market Intelligence via stockanalysis.com)", prof["raw"], prof["hash"])
+    cur = db.row("SELECT * FROM issuer WHERE id=?", (iss["id"],))
+    upd = {}
+    for col, val in (("description", prof.get("description")), ("website", prof.get("website")), ("employees", prof.get("employees")),
+                     ("industry", prof.get("industry")), ("founded", prof.get("founded")), ("reporting_currency", prof.get("reporting_currency"))):
+        if val and cur.get(col) != val:
+            if col == "description" and cur.get("description") and cur.get("description_source_id"):
+                s = db.row("SELECT provider FROM source_record WHERE id=?", (cur["description_source_id"],))
+                if s and s["provider"] == "manual":
+                    continue  # keep the hand-written description from the saved analysis
+            upd[col] = val
+    if prof.get("fiscal_year") and prof["fiscal_year"].endswith("December") and cur.get("fye_month") != 12:
+        upd["fye_month"] = 12
+    con = db.conn()
+    with db.write_lock():
+        for k, v in upd.items():
+            con.execute(f"UPDATE issuer SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), iss["id"]))
+            if k == "description":
+                con.execute("UPDATE issuer SET description_source_id=? WHERE id=?", (sid, iss["id"]))
+            run.change("profile", k, "changed" if cur.get(k) else "added", (cur.get(k) or "")[:80] if isinstance(cur.get(k), str) else cur.get(k), str(v)[:120], prof["url"])
+        con.execute("UPDATE issuer SET profile_checked_at=?, profile_changed_at=COALESCE(?, profile_changed_at) WHERE id=?", (now_iso(), now_iso() if upd else None, iss["id"]))
+        # executives from the provider (as-of the provider's update date)
+        for ex in prof.get("executives", []):
+            _upsert_person(con, iss["id"], ex["person"], ex["role"], None, None, None, sid, prof["url"], "S&P Global Market Intelligence via stockanalysis.com", prof.get("as_of"), run)
+        con.commit()
+    run.end(seq, "ok" if upd else "unchanged", (f"Updated: {', '.join(upd)}" if upd else "Profile checked - unchanged") + f"; {len(prof.get('executives', []))} executives listed (as of {prof.get('as_of')})", url=prof["url"])
+    # logo
+    if not cur.get("logo") and (upd.get("website") or cur.get("website")):
+        try:
+            lg = providers.get("website").logo(upd.get("website") or cur.get("website"))
+            if lg:
+                with db.write_lock():
+                    con.execute("UPDATE issuer SET logo=?, logo_mime=?, logo_source=? WHERE id=?", (lg["content"], lg["mime"], lg["url"], iss["id"]))
+                    con.commit()
+                run.change("profile", "logo", "added", None, lg["url"], lg["url"])
+        except Exception:
+            pass
+    fresh(iss["id"], "company", True, bool(upd), "changed" if upd else "checked, no change")
+    return prof
+
+
+def _upsert_person(con, iid, person, role, since, bio, bio_url, sid, url, label, as_of, run, until=None, current=1):
+    t = now_iso()
+    cur = con.execute("SELECT * FROM person_role WHERE issuer_id=? AND lower(person)=lower(?) AND role=?", (iid, person, role)).fetchone()
+    if cur:
+        sets = {"last_confirmed": t}
+        if bio and bio != cur["bio"]:
+            sets["bio"] = bio
+            sets["bio_source_url"] = bio_url
+        if since and since != cur["since"]:
+            sets["since"] = since
+        if until and until != cur["until"]:
+            sets["until"] = until
+            sets["current"] = current
+        if as_of:
+            sets["as_of"] = as_of
+        con.execute("UPDATE person_role SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), cur["id"]))
+        changed = any(k in sets for k in ("bio", "since", "until"))
+        run.change("leadership", f"{person} - {role}", "changed" if changed else "unchanged", None, None, url)
+    else:
+        con.execute("""INSERT INTO person_role(issuer_id,person,role,since,until,bio,bio_source_url,source_id,source_url,source_label,as_of,first_seen,last_confirmed,current)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (iid, person, role, since, until, bio, bio_url, sid, url, label, as_of, t, t, current))
+        run.change("leadership", f"{person} - {role}", "added", None, None, url)
+
+
+def stage_leadership(run, iss):
+    seq = run.seq("leadership")
+    if seq is None:
+        return
+    run.begin(seq)
+    reg = providers.issuer_pages.registry().get(iss["id"])
+    p = providers.get("issuer-pages")
+    if not reg:
+        n = db.scalar("SELECT COUNT(*) FROM person_role WHERE issuer_id=?", (iss["id"],))
+        run.end(seq, "skipped", f"No official leadership page registered for this issuer (config/issuer-pages.json). {n} people known from data providers.")
+        return
+    ok = 0
+    fails = []
+    con = db.conn()
+    for ent in reg.get("people", []):
+        try:
+            r = p.person(ent)
+            sid = src("issuer-pages", "leadership", r["url"], f"Official biography: {ent['person']}", r["raw"], r["hash"])
+            with db.write_lock():
+                _upsert_person(con, iss["id"], ent["person"], ent["role"], r["since"], r["bio"], r["url"], sid,
+                               (r["since_evidence"] or {}).get("url") or r["url"], ent.get("sinceLabel") or "Issuer website", now_iso()[:10], run)
+                con.commit()
+            ok += 1
+        except Exception as e:
+            fails.append(f"{ent['person']}: {e}")
+    for ent in reg.get("formerPeople", []):
+        try:
+            r = p.holder({"url": ent["url"], "quote": ent["quote"]})
+            if r["verified"]:
+                sid = src("issuer-pages", "leadership", ent["url"], f"Leadership change: {ent['person']}", r["raw"], r["hash"])
+                with db.write_lock():
+                    _upsert_person(con, iss["id"], ent["person"], ent["role"], None, None, None, sid, ent["url"], "Issuer press release", None, run, until=ent.get("until"), current=0)
+                    con.commit()
+        except Exception as e:
+            fails.append(f"{ent['person']}: {e}")
+    holders_ok = 0
+    for h in reg.get("holders", []):
+        try:
+            r = p.holder(h)
+            if r["verified"]:
+                sid = src("issuer-pages", "ownership", h["url"], f"Ownership statement: {h['holder']}", r["raw"], r["hash"])
+                t = now_iso()
+                with db.write_lock():
+                    cur = con.execute("SELECT id FROM ownership WHERE issuer_id=? AND holder=? AND as_of=?", (iss["id"], h["holder"], h.get("asOf"))).fetchone()
+                    if cur:
+                        con.execute("UPDATE ownership SET last_confirmed=? WHERE id=?", (t, cur[0]))
+                        run.change("ownership", h["holder"], "unchanged", None, h.get("pct"), h["url"])
+                    else:
+                        con.execute("""INSERT INTO ownership(issuer_id,holder,holder_type,pct,as_of,is_controlling,note,source_id,source_url,first_seen,last_confirmed) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                    (iss["id"], h["holder"], h.get("type"), h.get("pct"), h.get("asOf"), 1 if h.get("controlling") else 0, h.get("quote"), sid, h["url"], t, t))
+                        run.change("ownership", h["holder"], "added", None, h.get("pct"), h["url"])
+                    con.commit()
+                holders_ok += 1
+            else:
+                fails.append(f"{h['holder']}: statement not found on page")
+        except Exception as e:
+            fails.append(f"{h['holder']}: {e}")
+    st = "ok" if ok and not fails else ("failed" if not ok else "ok")
+    run.end(seq, st, f"{ok} official biographies verified" + (f"; {holders_ok} ownership statements verified" if reg.get("holders") else "") + (f"; problems: {'; '.join(fails)}" if fails else ""))
+    fresh(iss["id"], "company", ok > 0, any(c[2] in ("added", "changed") for c in run.changes if c[0] in ("leadership", "ownership")), "checked")
+
+
+# ----------------------------------------------------------------------------- summary
+def summarize(run, iss):
+    rows = db.rows("SELECT domain, change, COUNT(*) n FROM run_change WHERE run_id=? GROUP BY domain, change", (run.id,))
+    pend = {}
+    for c in run.changes:
+        pend.setdefault((c[0], c[2]), 0)
+        pend[(c[0], c[2])] += 1
+    agg = {}
+    for r in rows:
+        agg[(r["domain"], r["change"])] = agg.get((r["domain"], r["change"]), 0) + r["n"]
+    for k, v in pend.items():
+        agg[k] = agg.get(k, 0) + v
+    steps = {(s["stage"], s["provider"]): s for s in db.rows("SELECT * FROM run_step WHERE run_id=?", (run.id,))}
+
+    def st(stage):
+        return [s for (sg, _), s in steps.items() if sg == stage]
+
+    parts = []
+    dv = run.outcome.get("discovery")
+    if dv is not None:
+        ds = st("discover")
+        if ds and ds[0]["status"] == "failed":
+            parts.append("Reporting source not found (" + (ds[0]["detail"] or "")[:160] + ")")
+        else:
+            parts.append(("Reused the saved reporting source" if dv.get("source") == "saved" else "Discovered the issuer's investor-relations source") + f"; located {dv.get('located', 0)} financial documents")
+            for m in dv.get("msgs", []):
+                parts.append(m)
+    q = st("quote")
+    if any(s["status"] == "ok" for s in q):
+        parts.append("Quote updated")
+    elif any(s["status"] == "unchanged" for s in q):
+        parts.append("Quote checked - same observation already stored")
+    elif q:
+        parts.append("Quote check failed (last stored price kept)")
+    h = st("history")
+    nb = sum(json.loads(s["counts"] or "{}").get("added", 0) for s in h)
+    if nb:
+        parts.append(f"{nb:,} new daily price bars")
+    elif any(s["status"] in ("ok", "unchanged") for s in h):
+        parts.append("price history unchanged")
+    fl = agg.get(("filing", "added"), 0)
+    if fl:
+        parts.append(f"{fl} new filing{'s' if fl != 1 else ''} found")
+    fig = run.outcome.get("figures")
+    fs = st("figures")
+    if fig:
+        bits = []
+        if fig["added"]:
+            bits.append(f"{fig['added']} financial figures added")
+        if fig["changed"]:
+            bits.append(f"{fig['changed']} changed")
+        if not fig["added"] and not fig["changed"]:
+            bits.append(f"financial figures checked - {fig['unchanged']} unchanged")
+        parts.append(", ".join(bits))
+    elif fs and all(s["status"] in ("failed",) for s in fs):
+        parts.append("financials check failed (saved statements kept)")
+    elif fs and all(s["status"] == "skipped" for s in fs):
+        parts.append("no repeatable financial-statement source for this issuer yet")
+    val = run.outcome.get("validation") or {}
+    if val.get("conflict"):
+        parts.append(f"{val['conflict']} conflicting figures kept for review")
+    if val.get("restated"):
+        parts.append(f"{val['restated']} restatements recognised")
+    pr = st("profile")
+    if pr:
+        s = pr[0]
+        parts.append("profile updated" if s["status"] == "ok" else "profile checked - unchanged" if s["status"] == "unchanged" else "profile check failed")
+    ld = st("leadership")
+    if ld:
+        s = ld[0]
+        la = agg.get(("leadership", "added"), 0) + agg.get(("leadership", "changed"), 0)
+        if s["status"] == "ok":
+            parts.append("leadership checked - " + (f"{la} updates" if la else "unchanged"))
+        elif s["status"] == "failed":
+            parts.append("leadership check failed")
+    rs = st("research")
+    if rs and rs[0]["detail"]:
+        parts.append("research - " + rs[0]["detail"].split(". Results observations")[0])
+    parts += run.notes
+    failed = [s for s in steps.values() if s["status"] == "failed" and s["stage"] != "quote" or (s["stage"] == "quote" and s["status"] == "failed" and not any(x["status"] in ("ok", "unchanged") for x in q))]
+    okc = [s for s in steps.values() if s["status"] in ("ok", "unchanged")]
+    status = "done" if not failed else ("partial" if okc else "failed")
+    text = "; ".join(parts) + "."
+    text = text[0].upper() + text[1:]
+    return status, text, {"changes": {f"{k[0]}:{k[1]}": v for k, v in agg.items()}, "failed": [f"{s['label']}: {s['detail']}" for s in failed]}
+
+
+# ----------------------------------------------------------------------------- entry point
+def plan_for(iss, lst):
+    market = iss["market"]
+    plan = [("resolve", "exchange-roster", "Resolve issuer, listing, ticker and currency", None)]
+    for p in providers.for_capability("quote", market):
+        plan.append(("quote", p.id, f"Latest quote · {p.name}", p.homepage))
+    for p in providers.for_capability("history", market):
+        plan.append(("history", p.id, f"Daily price history · {p.name}", p.homepage))
+    if market == "US":
+        plan.append(("filings", "sec", "Find disclosures · SEC EDGAR filing index", "https://www.sec.gov/edgar"))
+        plan.append(("figures", "sec", "Extract figures · SEC XBRL company facts", "https://data.sec.gov/api/xbrl/companyfacts/"))
+    else:
+        info = providers.get("disclosures").source_for(iss["id"], lst["exchange_code"] if lst else "")
+        if info:
+            plan.append(("filings", "disclosures", f"Find disclosures · {info['kind']}", info.get("url")))
+            plan.append(("figures", "disclosures", "Extract figures · PDF text + OCR of statements", info.get("url")))
+        elif market == "EG":
+            # no configured source: profile first (it supplies the ISIN-verified website), then discovery
+            plan.append(("profile", "stockanalysis", "Company profile & website · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
+            plan.append(("discover", "discovery", "Discover reporting source · saved source first, else the issuer website and investor pages (Arabic/English)", None))
+            plan.append(("filings", "discovery", "Locate latest annual and interim statements · consolidated vs standalone, audited vs reviewed", None))
+            plan.append(("figures", "discovery", "Extract statements · text layer, OCR only where scanned, column headings verified", None))
+        else:
+            plan.append(("figures", None, "Financial statements · no repeatable disclosure source registered for this issuer", None))
+    plan.append(("validate", None, "Validate · statement relationships, period, scale, currency, basis, restatements", None))
+    if not any(x[0] == "profile" for x in plan):
+        plan.append(("profile", "stockanalysis", "Company profile & executives · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
+    plan.append(("leadership", "issuer-pages", "Leadership biographies & ownership · issuer's own pages", None))
+    if market == "EG":
+        plan.append(("research", "research", "Research trusted sources · data-provider financials & statistics, Arabic/English financial press (articles opened, sentences kept)", None))
+    plan.append(("save", None, "Save & summarise changes", None))
+    return plan
+
+
+def start_company_run(issuer_id):
+    with _active_lock:
+        rid = _active.get(issuer_id)
+        if rid:
+            r = db.row("SELECT status FROM extraction_run WHERE id=?", (rid,))
+            if r and r["status"] in ("running", "queued"):
+                return rid, False
+        iss = db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,))
+        if not iss:
+            raise KeyError(issuer_id)
+        lst = primary_listing(issuer_id)
+        run = Run(issuer_id, "company", plan_for(iss, lst))
+        _active[issuer_id] = run.id
+    t = threading.Thread(target=_execute, args=(run, issuer_id), daemon=True, name=f"run-{run.id}")
+    t.start()
+    return run.id, True
+
+
+def _execute(run, issuer_id):
+    try:
+        iss = db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,))
+        lst = primary_listing(issuer_id)
+        lst = stage_resolve(run, iss, lst)
+        if lst and lst.get("ticker"):
+            stage_quotes(run, iss, lst)
+            stage_history(run, iss, lst)
+        else:
+            for stg in ("quote", "history"):
+                for i, (s, p, _, _) in enumerate(run.plan):
+                    if s == stg:
+                        run.end(i, "skipped", "No resolved ticker - price sources cannot be queried")
+            fresh(iss["id"], "prices", False, False, "check failed", "ticker not resolved")
+        run.flush_changes()
+        profiled = False
+        if iss["market"] == "US":
+            stage_sec(run, iss)
+        elif run.seq("filings", "disclosures") is not None:
+            stage_engine(run, iss, lst)
+        elif run.seq("discover") is not None:
+            if lst and lst.get("ticker"):
+                stage_profile(run, iss, lst)
+            else:
+                s = run.seq("profile")
+                run.begin(s)
+                run.end(s, "skipped", "No resolved ticker - website taken from saved data if available")
+            profiled = True
+            from . import autoextract
+            iss2 = db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,))
+            run.outcome["discovery"] = autoextract.run_discovery(run, iss2, lst, run.seq("discover"), run.seq("filings"), run.seq("figures"))
+        else:
+            s = run.seq("figures")
+            run.begin(s)
+            run.end(s, "skipped", "No exchange disclosure adapter or registered investor-relations source for this issuer. Register its IR page in config/issuer-sources.json to enable statement extraction.")
+        run.flush_changes()
+        stage_validate(run, iss)
+        if profiled:
+            pass
+        elif lst and lst.get("ticker"):
+            stage_profile(run, iss, lst)
+        else:
+            s = run.seq("profile")
+            run.begin(s)
+            run.end(s, "skipped", "No resolved ticker")
+        stage_leadership(run, iss)
+        if run.seq("research") is not None:
+            from . import research
+            try:
+                research.run_research(run, db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,)), lst, run.seq("research"))
+            except Exception as e:
+                run.end(run.seq("research"), "failed", f"Research failed: {str(e)[:200]} - saved data kept")
+            run.flush_changes()
+        s = run.seq("save")
+        run.begin(s)
+        run.flush_changes()
+        status, text, summary = summarize(run, iss)
+        run.end(s, "ok", text)
+        run.finish(status, text, summary)
+    except Exception as e:
+        traceback.print_exc()
+        run.finish("failed", f"Run aborted: {e}", {"error": traceback.format_exc()[-2000:]})
+    finally:
+        with _active_lock:
+            if _active.get(issuer_id) == run.id:
+                _active.pop(issuer_id, None)
+
+
+def recover_stale_runs():
+    """Runs left 'running' by a previous process are marked interrupted at startup."""
+    con = db.conn()
+    with db.write_lock():
+        con.execute("UPDATE run_step SET status='skipped', detail=COALESCE(detail,'') || ' (interrupted: application restarted)' WHERE status IN ('running','pending') AND run_id IN (SELECT id FROM extraction_run WHERE status IN ('running','queued'))")
+        con.execute("UPDATE extraction_run SET status='failed', finished_at=?, summary_text='Interrupted: the application was closed while this run was in progress. Saved data from completed stages is kept.' WHERE status IN ('running','queued')", (now_iso(),))
+        con.commit()
+
+
+def start_retry_run(filing_id):
+    """'Retry extraction' for one saved filing: reuse the saved PDF and cached OCR with the current extractor."""
+    from . import autoextract
+    f = db.row("SELECT * FROM filing WHERE id=?", (filing_id,))
+    if not f:
+        raise KeyError(filing_id)
+    iid = f["issuer_id"]
+    with _active_lock:
+        rid = _active.get(iid)
+        if rid and db.scalar("SELECT status FROM extraction_run WHERE id=?", (rid,)) == "running":
+            return rid, False
+        plan = [("figures", "retry", f"Retry extraction · {f['title']} (saved document, cached OCR, extractor v{autoextract.EXTRACTOR_VERSION})", f["url"]),
+                ("validate", None, "Validate · statement relationships, period, scale, currency, basis, restatements", None),
+                ("save", None, "Save & summarise changes", None)]
+        run = Run(iid, "retry", plan)
+        _active[iid] = run.id
+
+    def go():
+        try:
+            iss = db.row("SELECT * FROM issuer WHERE id=?", (iid,))
+            msg = autoextract.retry_filing(run, iss, dict(f), 0)
+            run.flush_changes()
+            stage_validate(run, iss)
+            s = run.seq("save")
+            run.begin(s)
+            run.flush_changes()
+            corr = db.rows("SELECT action, metric, period_end, old_value, new_value FROM fact_correction WHERE run_id=?", (run.id,))
+            text = (msg or "Retry failed") + (f" Corrections: " + "; ".join(f"{c['metric']} {c['period_end']} {c['action']} ({c['old_value']:,.0f} → {'—' if c['new_value'] is None else format(c['new_value'], ',.0f')})" for c in corr) + "." if corr else "")
+            run.end(s, "ok", text)
+            st = db.row("SELECT status FROM run_step WHERE run_id=? AND seq=0", (run.id,))["status"]
+            run.finish("done" if st in ("ok", "unchanged") else "failed", text, {})
+        except Exception as e:
+            traceback.print_exc()
+            run.finish("failed", f"Retry aborted: {e}", {"error": traceback.format_exc()[-1500:]})
+        finally:
+            with _active_lock:
+                if _active.get(iid) == run.id:
+                    _active.pop(iid, None)
+    threading.Thread(target=go, daemon=True).start()
+    return run.id, True

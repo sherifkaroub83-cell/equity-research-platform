@@ -1,0 +1,37 @@
+{
+  "_note": "Official EGX index review notices. Each entry is one dated document; membership events are read from its addition/deletion tables. Add a new notice here after each review (March / September) and run 'Update index membership'.",
+  "egxNotices": [
+    {
+      "id": "egx-review-2025-02",
+      "title": "EGX announces the semi-annual review of its market indices (effective 2 Feb 2025)",
+      "announced": "2025-01-29",
+      "effective": "2025-02-02",
+      "url": "https://mondovisione.com/news/the-egyptian-exchange-egx-announces-the-semi-annual-review-of-its-market-indic-2025130",
+      "publisher": "The Egyptian Exchange (EGX) - official notice as republished by Mondo Visione"
+    },
+    {
+      "id": "egx-review-2025-08",
+      "title": "EGX announces the semi-annual review of its market indices (effective 3 Aug 2025)",
+      "announced": "2025-07-29",
+      "effective": "2025-08-03",
+      "url": "https://mondovisione.com/news/the-egyptian-exchange-egx-announces-the-semi-annual-review-of-its-market-indic-2025730",
+      "publisher": "The Egyptian Exchange (EGX) - official notice as republished by Mondo Visione"
+    },
+    {
+      "id": "egx-review-2026-02",
+      "title": "EGX announces the semi-annual review of its market indices (effective 1 Feb 2026)",
+      "announced": null,
+      "effective": "2026-02-01",
+      "url": "https://mondovisione.com/_assets/files/press_release_indices_feb_2026_english_english.pdf",
+      "publisher": "The Egyptian Exchange (EGX) - official PDF hosted by Mondo Visione"
+    },
+    {
+      "id": "egx-review-2026-09",
+      "title": "EGX announces the semi-annual review of its market indices - September 2026 (effective 1 Sep 2026)",
+      "announced": "2026-08-17",
+      "effective": "2026-09-01",
+      "url": "https://ent.news/internal/409310.pdf",
+      "publisher": "The Egyptian Exchange (EGX) - official PDF hosted by Enterprise (enterpriseam.com)"
+    }
+  ]
+}

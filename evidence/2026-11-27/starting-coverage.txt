@@ -1,0 +1,3 @@
+juhayna {'ticker': None, 'isin': 'EGS30901C010', 'website': None, 'quote': False, 'price_bars': 0, 'facts': 0, 'filings': 0, 'people': 0}
+cleopatra {'ticker': None, 'isin': 'EGS729J1C018', 'website': None, 'quote': False, 'price_bars': 0, 'facts': 0, 'filings': 0, 'people': 0}
+palmhills {'ticker': None, 'isin': 'EGS655L1C012', 'website': None, 'quote': False, 'price_bars': 0, 'facts': 0, 'filings': 0, 'people': 0}

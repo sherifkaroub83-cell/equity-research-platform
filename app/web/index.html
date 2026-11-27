@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Equity Research Desk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314181F'/%3E%3Cpath d='M6 22 L12 15 L17 19 L26 8' stroke='%23C98B5A' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" aria-label="Equity Research Desk - home">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="6" fill="currentColor"/><path d="M6 22 L12 15 L17 19 L26 8" stroke="var(--copper-2)" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+    <span class="brand-name">Equity Research <em>Desk</em></span>
+  </a>
+  <nav class="mnav" aria-label="Markets">
+    <a href="#/m/EG" data-m="EG">Egypt</a>
+    <a href="#/m/SA" data-m="SA">Saudi Arabia</a>
+    <a href="#/m/AE" data-m="AE">UAE</a>
+    <a href="#/m/US" data-m="US">USA</a>
+  </nav>
+  <div class="search" role="search">
+    <input id="q" type="search" placeholder="Search company, ticker, ISIN or index   /" autocomplete="off" aria-label="Search">
+    <div id="qres" class="qres" hidden></div>
+  </div>
+  <a class="tb-btn" href="#/compare" id="cmpbtn" title="Compare">Compare <span class="pill" id="cmpcount">0</span></a>
+  <button class="tb-btn" id="runsbtn" title="Extraction activity">Activity <span class="dot" id="rundot" hidden></span></button>
+</header>
+<div class="ticker" id="ticker" aria-label="Market ticker">
+  <button class="tk-pause" id="tkpause" aria-pressed="false" title="Pause ticker">❚❚</button>
+  <div class="tk-viewport"><div class="tk-track" id="tktrack"></div></div>
+</div>
+<main id="view" tabindex="-1"></main>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head"><div id="drawer-title"></div><button class="x" id="drawer-x" aria-label="Close">×</button></div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+<footer class="foot">
+  <span>Local database: data\research.db · prices are end-of-day or delayed unless stated · every figure links to its source</span>
+  <a href="#/sources">Sources & coverage</a>
+</footer>
+<script src="/static/chart.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

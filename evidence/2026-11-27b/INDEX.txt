@@ -1,0 +1,16 @@
+Evidence - 27 Nov 2026 (research, Arabic filings, retry/versioning, confidence wording)
+App: http://127.0.0.1:8765 (START.cmd). Re-capture screenshots: python evidence\capture_b.py [name]
+
+01-ibnsina-before.png                     Ibnsina Pharma before its first Extract & Update (listing only)
+ibnsina-starting-coverage.txt             DB state before: no config entry, no filings, no figures
+02-ibnsina-after-top.png                  After Extract & Update: IR site discovered, statements + research
+08-ibnsina-H1-2026-p4-balance.png         Source page used to check an extracted Ibnsina balance-sheet figure
+09-ibnsina-research-run.png               Run panel: research step (provider + press articles opened)
+ibnsina-restart-persistence.txt           Same counts read back after a server restart
+03-juhayna-status-and-research.png        Juhayna: status block (latest found vs extracted, freshness),
+                                          disputed "?" flags, research & cross-checks section
+04-retry-cleopatra-FY2025.png             Retry of Cleopatra FY2025 (balance sheet previously awaiting review)
+05-retry-juhayna-Q3-english-corrections.png  Retry of Juhayna Q3 2026 English with corrections logged
+06-retry-juhayna-Q3-arabic.png            Retry of Juhayna Q3 2026 Arabic: entity verified via Arabic name
+07-juhayna-Q3-arabic-extracted-lines.png  Lines read from the Arabic Q3 2026 statements
+08-egypt-directory-coverage-filters.png   Egypt directory: "Extracted & checked" / "Newer filing pending" filters
