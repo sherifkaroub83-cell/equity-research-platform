@@ -107,6 +107,10 @@ def main():
         print("First start: importing existing data into data/research.db ...")
         print(importer.run())
     extract.recover_stale_runs()
+    from . import jobs
+    n = jobs.recover()
+    if n:
+        print(f"{n} market extraction job(s) were interrupted by the last shutdown - open the app and click Resume to continue.")
     if "--no-auto" not in sys.argv:
         threading.Thread(target=_auto_refresh, daemon=True).start()
     if "--no-browser" not in sys.argv:

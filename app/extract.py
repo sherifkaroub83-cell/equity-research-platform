@@ -29,6 +29,9 @@ class Run:
         self.notes = []
         self.outcome = {}
         self.range = None
+        self.job_id = None
+        self.stop_check = None        # callable -> reason string when a market job asks this run to stop at a checkpoint
+        self.listing_exchange = None  # market job exchange filter: other listings updated only on this exchange
         con = db.conn()
         with db.write_lock():
             con.execute("INSERT INTO extraction_run(id,issuer_id,scope,status,started_at) VALUES(?,?,?,?,?)", (self.id, issuer_id, scope, "running", now_iso()))
@@ -333,12 +336,14 @@ def stage_resolve(run, iss, lst):
     return lst
 
 
-def stage_quotes(run, iss, lst):
-    market = iss["market"]
+def stage_quotes(run, iss, lst, seqs=None, market=None, primary=True):
+    """seqs/market/primary are set for an issuer's other listings: their own steps, their exchange's providers,
+    and no change to the issuer-level price freshness or market cap."""
+    market = market or iss["market"]
     got = []
     changed = False
     for p in providers.for_capability("quote", market):
-        seq = run.seq("quote", p.id)
+        seq = seqs.get(p.id) if seqs is not None else run.seq("quote", p.id)
         if seq is None:
             continue
         run.begin(seq)
@@ -378,7 +383,7 @@ def stage_quotes(run, iss, lst):
                                 (lst["id"], q["price"], q.get("prev_close"), chg, pct, q.get("currency") or lst["currency"], q["obs_time"], q.get("trade_date"), q.get("delay"),
                                  q.get("market_state"), p.id, sid, now_iso(), 0 if reason else 1, reason))
                 con.commit()
-            if q.get("market_cap"):
+            if q.get("market_cap") and primary:
                 db.kv_set(f"mcap:{iss['id']}", {"value": q["market_cap"], "currency": q.get("currency"), "at": q["obs_time"], "provider": p.id, "url": q["url"]})
             if reason:
                 run.change("quote", f"{p.id} quote", "rejected", None, q["price"], reason)
@@ -401,7 +406,8 @@ def stage_quotes(run, iss, lst):
         if qa.get("trade_date") == qb.get("trade_date") and abs(qa["price"] / qb["price"] - 1) > 0.03:
             run.notes.append(f"Quote disagreement for {qa['trade_date']}: {a} {qa['price']} vs {b} {qb['price']} - kept both observations")
     ok = bool(got)
-    fresh(iss["id"], "prices", ok, changed, ("changed" if changed else "checked, no change") if ok else "check failed")
+    if primary:
+        fresh(iss["id"], "prices", ok, changed, ("changed" if changed else "checked, no change") if ok else "check failed")
     return got, changed
 
 
@@ -514,12 +520,12 @@ def excluded_providers(listing_id):
     return {r["provider"]: r for r in db.rows("SELECT provider, status, reasons, decided_at FROM price_series_review WHERE listing_id=? AND status IN ('rejected','unresolved')", (listing_id,))}
 
 
-def stage_history(run, iss, lst):
-    market = iss["market"]
+def stage_history(run, iss, lst, seqs=None, market=None):
+    market = market or iss["market"]
     any_ok = False
     total_added = 0
     for p in providers.for_capability("history", market):
-        seq = run.seq("history", p.id)
+        seq = seqs.get(p.id) if seqs is not None else run.seq("history", p.id)
         if seq is None:
             continue
         run.begin(seq)
@@ -1041,7 +1047,11 @@ def summarize(run, iss):
     if rs and rs[0]["detail"]:
         parts.append("research - " + rs[0]["detail"].split(". Results observations")[0])
     parts += run.notes
-    failed = [s for s in steps.values() if s["status"] == "failed" and s["stage"] != "quote" or (s["stage"] == "quote" and s["status"] == "failed" and not any(x["status"] in ("ok", "unchanged") for x in q))]
+    ol = [s for s in db.rows("SELECT * FROM run_step WHERE run_id=? AND stage LIKE 'listing-%'", (run.id,))]
+    if ol:
+        okl = sum(1 for s in ol if s["status"] in ("ok", "unchanged"))
+        parts.append(f"other listings: {okl} of {len(ol)} price checks succeeded")
+    failed = [s for s in steps.values() if s["status"] == "failed" and not s["stage"].startswith("listing-") and s["stage"] != "quote" or (s["stage"] == "quote" and s["status"] == "failed" and not any(x["status"] in ("ok", "unchanged") for x in q))]
     okc = [s for s in steps.values() if s["status"] in ("ok", "unchanged")]
     status = "done" if not failed else ("partial" if okc else "failed")
     text = "; ".join(parts) + "."
@@ -1098,7 +1108,18 @@ def plan_for(iss, lst, rng=None):
     return plan
 
 
-def start_company_run(issuer_id, rng=None):
+def active_run(issuer_id):
+    """The run currently processing this issuer, if any (company page, retry or a market job)."""
+    with _active_lock:
+        rid = _active.get(issuer_id)
+    if rid and db.scalar("SELECT status FROM extraction_run WHERE id=?", (rid,)) in ("running", "queued"):
+        return rid
+    return None
+
+
+def create_company_run(issuer_id, rng=None, job_id=None):
+    """Register a run for this issuer. Returns (run, True), or (existing_run_id, False) when the issuer is already
+    being processed - one issuer is never extracted by two runs at once."""
     with _active_lock:
         rid = _active.get(issuer_id)
         if rid:
@@ -1111,10 +1132,57 @@ def start_company_run(issuer_id, rng=None):
         lst = primary_listing(issuer_id)
         run = Run(issuer_id, "company" if not rng else f"company:{rng[0]}-{rng[1]}", plan_for(iss, lst, rng))
         run.range = rng
+        run.job_id = job_id
+        if job_id:
+            con = db.conn()
+            with db.write_lock():
+                con.execute("UPDATE extraction_run SET job_id=? WHERE id=?", (job_id, run.id))
+                con.commit()
         _active[issuer_id] = run.id
+    return run, True
+
+
+def start_company_run(issuer_id, rng=None):
+    run, new = create_company_run(issuer_id, rng)
+    if not new:
+        return run, False
     t = threading.Thread(target=_execute, args=(run, issuer_id), daemon=True, name=f"run-{run.id}")
     t.start()
     return run.id, True
+
+
+class Paused(Exception):
+    """Raised between stages when a market job asks the run to stop at a safe checkpoint."""
+
+
+def _checkpoint(run, done):
+    reason = run.stop_check() if run.stop_check else None
+    if reason:
+        raise Paused(f"{reason} after {done}")
+
+
+def other_listings(run, iss, lst):
+    """An issuer's other listings (dual classes, cross-listings): financials are shared, prices are per listing."""
+    if not lst:
+        return []
+    out = db.rows("SELECT * FROM listing WHERE issuer_id=? AND id<>? AND ticker IS NOT NULL ORDER BY id", (iss["id"], lst["id"]))
+    if run.listing_exchange:
+        out = [l for l in out if l["exchange_code"] == run.listing_exchange]
+    return out
+
+
+def stage_other_listings(run, iss, lst):
+    for ol in other_listings(run, iss, lst):
+        mk = ol["exchange_code"].split("-")[0]
+        tag = f"{ol['ticker']} ({ol['exchange_code'].split('-', 1)[1]})"
+        qs = {p.id: run.add_step("listing-quote", p.id, f"Other listing {tag} · latest quote · {p.name}", p.homepage) for p in providers.for_capability("quote", mk)}
+        hs = {p.id: run.add_step("listing-history", p.id, f"Other listing {tag} · daily history · {p.name}", p.homepage) for p in providers.for_capability("history", mk)}
+        try:
+            stage_quotes(run, iss, ol, qs, mk, primary=False)
+            stage_history(run, iss, ol, hs, mk)
+        except Exception as e:
+            for s in list(qs.values()) + list(hs.values()):
+                run.end(s, "failed", f"{type(e).__name__}: {str(e)[:200]}")
 
 
 def _execute(run, issuer_id):
@@ -1132,6 +1200,10 @@ def _execute(run, issuer_id):
                         run.end(i, "skipped", "No resolved ticker - price sources cannot be queried")
             fresh(iss["id"], "prices", False, False, "check failed", "ticker not resolved")
         run.flush_changes()
+        if lst and lst.get("ticker"):
+            stage_other_listings(run, iss, lst)
+            run.flush_changes()
+        _checkpoint(run, "prices")
         profiled = False
         if iss["market"] == "US":
             stage_sec(run, iss)
@@ -1162,6 +1234,7 @@ def _execute(run, issuer_id):
             run.end(s, "skipped", "No exchange disclosure adapter or registered investor-relations source for this issuer. Register its IR page in config/issuer-sources.json to enable statement extraction.")
         run.flush_changes()
         stage_validate(run, iss)
+        _checkpoint(run, "financial statements")
         if profiled:
             pass
         elif lst and lst.get("ticker"):
@@ -1170,7 +1243,9 @@ def _execute(run, issuer_id):
             s = run.seq("profile")
             run.begin(s)
             run.end(s, "skipped", "No resolved ticker")
+        _checkpoint(run, "company profile")
         stage_leadership(run, iss)
+        _checkpoint(run, "leadership")
         if run.seq("research") is not None:
             from . import research
             try:
@@ -1184,6 +1259,13 @@ def _execute(run, issuer_id):
         status, text, summary = summarize(run, iss)
         run.end(s, "ok", text)
         run.finish(status, text, summary)
+    except Paused as e:
+        run.flush_changes()
+        con = db.conn()
+        with db.write_lock():
+            con.execute("UPDATE run_step SET detail='Not started: ' || ? WHERE run_id=? AND status='pending'", (str(e), run.id))
+            con.commit()
+        run.finish("paused", f"Stopped at a safe checkpoint: {e}. Completed stages are saved; the remaining stages run when the job resumes.", {"paused": str(e)})
     except Exception as e:
         traceback.print_exc()
         run.finish("failed", f"Run aborted: {e}", {"error": traceback.format_exc()[-2000:]})

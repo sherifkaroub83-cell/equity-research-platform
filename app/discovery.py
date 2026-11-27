@@ -188,6 +188,8 @@ class Crawl:
         try:
             r = net.get(url, timeout=25)
         except net.FetchError as e:
+            if e.status == "blocked" and "challenge" in str(e):
+                self.blocked = getattr(self, "blocked", []) + [url]
             return None, str(e)
         if r.status_code != 200:
             return None, f"HTTP {r.status_code}"

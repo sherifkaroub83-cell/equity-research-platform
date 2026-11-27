@@ -55,7 +55,7 @@
   // ------------------------------------------------------------------ drawer
   const drawer = {
     open(title, html) { $("#drawer-title").innerHTML = title; $("#drawer-body").innerHTML = html; $("#drawer").classList.add("open"); $("#drawer").setAttribute("aria-hidden", "false"); $("#scrim").hidden = false; },
-    close() { $("#drawer").classList.remove("open"); $("#drawer").setAttribute("aria-hidden", "true"); $("#scrim").hidden = true; runView.stop(); },
+    close() { $("#drawer").classList.remove("open"); $("#drawer").setAttribute("aria-hidden", "true"); $("#scrim").hidden = true; runView.stop(); jobView.stop(); },
   };
   $("#drawer-x").onclick = () => drawer.close();
   $("#scrim").onclick = () => drawer.close();
@@ -70,7 +70,7 @@
     timer: null, id: null,
     stop() { clearTimeout(this.timer); this.timer = null; this.id = null; },
     async show(id) {
-      this.stop(); this.id = id;
+      this.stop(); this.id = id; jobView.stop();
       drawer.open('<div class="kicker">Extraction run</div><h3 id="rv-t">Loading…</h3>', '<div class="skel" style="width:60%"></div>');
       await this.tick();
     },
@@ -124,11 +124,178 @@
     },
     show() {
       const rs = this.runs || [];
-      drawer.open('<div class="kicker">Activity</div><h3>Recent extraction runs</h3>', rs.length ? `<table class="tbl"><tbody>${rs.map(r => `<tr class="click" data-run="${r.id}"><td><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope)}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">No runs yet.</div>');
+      drawer.open('<div class="kicker">Activity</div><h3>Recent extraction runs</h3>', rs.length ? `<table class="tbl"><tbody>${rs.map(r => `<tr class="click" data-run="${r.id}"><td><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" || r.status === "paused" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope)}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty">No runs yet.</div>');
       $$("[data-run]", $("#drawer-body")).forEach(tr => tr.onclick = () => runView.show(tr.dataset.run));
     },
   };
   $("#runsbtn").onclick = () => activity.show();
+
+  // ------------------------------------------------------------------ market extraction jobs (persistent panel, survives navigation and reopening)
+  const JST = { running: ["running", "copper"], paused: ["paused", "warn"], cancelling: ["cancelling", "warn"], cancelled: ["cancelled", ""], done: ["finished", "ok"], interrupted: ["interrupted - Resume to continue", "bad"] };
+  const ITEM = { queued: ["queued", ""], running: ["running", "copper"], updated: ["updated", "ok"], unchanged: ["checked, no change", "teal"], partial: ["incomplete", "warn"], failed: ["failed", "bad"], skipped: ["skipped", ""], cancelled: ["cancelled", ""] };
+  const dur = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h} h ${m} min` : m ? `${m} min ${x} s` : `${x} s`; };
+  const jobTitle = (j) => `${MKT[j.market] || j.market}${j.exchange ? " · " + esc(j.exchange.split("-")[1]) : ""}`;
+  const jobScope = (j) => j.scope === "range" ? `reports ${j.rng_from}-${j.rng_to}` : "latest reports";
+  const jobSel = (j) => ({ all: "all companies", stale: "missing or outdated data", filters: "directory filters" + (j.filters && (j.filters.q || j.filters.coverage) ? ` (${[j.filters.q ? "“" + esc(j.filters.q) + "”" : "", j.filters.coverage ? esc(j.filters.coverage) : ""].filter(Boolean).join(", ")})` : "") })[j.selection] || j.selection;
+  const jobAct = async (id, a) => { try { await api(`/jobs/${id}/${a}`, { method: "POST" }); } catch (e) { alert("Could not " + a + ": " + e.message); } jobsPanel.poll(); if (jobView.id === id) jobView.tick(); };
+  const jobsPanel = {
+    t: null, data: null, prevRunning: new Set(), prevDone: {},
+    dismissed() { try { return JSON.parse(localStorage.getItem("jobs.dismissed") || "[]"); } catch { return []; } },
+    collapsed() { return localStorage.getItem("jobs.collapsed") === "1"; },
+    async poll() {
+      clearTimeout(this.t);
+      let d; try { d = await api("/jobs"); } catch { this.t = setTimeout(() => this.poll(), 10000); return; }
+      this.data = d; this.render(); this.sync(d);
+      this.t = setTimeout(() => this.poll(), d.active.some(j => ["running", "cancelling"].includes(j.status)) ? 3000 : 20000);
+    },
+    shown() { const d = this.data || { active: [], recent: [] }, dis = this.dismissed(); return [...d.active, ...d.recent.filter(j => !dis.includes(j.id)).slice(0, 1)]; },
+    card(j) {
+      const c = j.counts, pct = Math.round(j.done / Math.max(j.total, 1) * 100), st = JST[j.status] || [j.status, ""];
+      const active = ["running", "paused", "cancelling", "interrupted"].includes(j.status);
+      const retryN = (c.failed || 0) + (c.partial || 0);
+      const chips = [["queued", c.queued], ["running", c.running], ["successful", c.successful, "ok", `${c.updated || 0} updated, ${c.unchanged || 0} checked with no change`], ["incomplete", c.partial, "warn", "some stages failed or a statement was not fully extracted"], ["failed", c.failed, "bad", "retrieval failed"], ["skipped", c.skipped], ["cancelled", c.cancelled]]
+        .filter(x => x[1]).map(([k, n, cls, tip]) => `<span class="tag ${cls || ""}" ${tip ? `title="${tip}"` : ""}>${n} ${k}</span>`).join(" ");
+      return `<div class="jcard" data-job="${j.id}">
+        <div class="row between"><div><div class="kicker">Market extraction · ${jobTitle(j)}</div>
+          <div class="small" style="margin-top:3px"><b class="num">${j.done}</b> of <b class="num">${j.total}</b> companies · ${jobScope(j)} · ${jobSel(j)}</div></div>
+          <span class="tag ${st[1]}">${st[0]}</span></div>
+        <div class="progress" style="margin:8px 0 6px"><span style="width:${Math.max(pct, j.done ? 3 : 1)}%"></span></div>
+        ${j.running.length ? `<div class="small jnow">${j.running.map(r => `<div><span class="spin dark"></span> <a href="#/c/${r.issuer_id}">${esc(r.name)}</a> <span class="muted">${esc((r.step || "starting").split("·")[0].trim())}</span></div>`).join("")}</div>` : ""}
+        <div class="row wrap" style="gap:4px;margin-top:6px">${chips}</div>
+        <div class="tiny muted" style="margin-top:6px">Started ${esc(fmt.when(j.started_at))} · elapsed ${dur(j.elapsed_seconds)}${j.active_seconds ? ` (processing ${dur(j.active_seconds)})` : ""}${j.status === "paused" && c.running ? " · waiting for running companies to reach a safe checkpoint" : ""}</div>
+        ${j.paused_sources && j.paused_sources.length ? `<div class="tiny" style="margin-top:4px;color:var(--warn)">Paused sources (not requested again until): ${j.paused_sources.map(p => `${esc(p.host)} - ${esc(p.reason)} - ${esc(p.until.slice(11, 16))}${p.requests_not_sent ? `, ${p.requests_not_sent} requests held back` : ""}`).join("; ")}</div>` : ""}
+        ${j.note ? `<div class="tiny muted" style="margin-top:4px">${esc(j.note)}</div>` : ""}
+        <div class="row wrap" style="gap:6px;margin-top:8px">
+          ${j.status === "running" ? `<button class="btn sm" data-ja="pause">❚❚ Pause</button>` : ""}
+          ${["paused", "interrupted"].includes(j.status) ? `<button class="btn sm primary" data-ja="resume">▶ Resume</button>` : ""}
+          ${active && j.status !== "cancelling" && (c.queued || c.running) ? `<button class="btn sm ghost" data-ja="cancel">Cancel remaining</button>` : ""}
+          ${retryN && j.status !== "cancelling" ? `<button class="btn sm ghost" data-ja="retry" title="Queue the failed and incomplete companies again">Retry failed (${retryN})</button>` : ""}
+          <button class="btn sm ghost" data-jd="1">Company results</button>
+          ${!active ? `<button class="btn sm ghost" data-jx="1" title="Hide this finished job (it stays in the database)">Dismiss</button>` : ""}</div></div>`;
+    },
+    render() {
+      const host = $("#jobpanel"), jobs = this.shown();
+      if (!jobs.length) { host.hidden = true; return; }
+      host.hidden = false;
+      const col = this.collapsed();
+      const a = jobs[0];
+      host.innerHTML = `<div class="jp-head"><button class="jp-tog" aria-expanded="${!col}">${col ? "▸" : "▾"} Market extraction${jobs.length > 1 ? "s" : ""}</button>
+        <span class="small muted">${col ? `${esc(jobTitle(a))}: ${a.done}/${a.total} · ${(JST[a.status] || [a.status])[0]}` : ""}</span></div>${col ? "" : jobs.map(j => this.card(j)).join("")}`;
+      $(".jp-tog", host).onclick = () => { localStorage.setItem("jobs.collapsed", col ? "0" : "1"); this.render(); };
+      $$("[data-ja]", host).forEach(b => b.onclick = () => {
+        const id = b.closest("[data-job]").dataset.job, act = b.dataset.ja;
+        if (act === "cancel" && !confirm("Cancel the companies that have not started yet? Completed results are kept; companies already running finish first.")) return;
+        b.disabled = true; jobAct(id, act);
+      });
+      $$("[data-jd]", host).forEach(b => b.onclick = () => jobView.show(b.closest("[data-job]").dataset.job));
+      $$("[data-jx]", host).forEach(b => b.onclick = () => { localStorage.setItem("jobs.dismissed", JSON.stringify([...this.dismissed(), b.closest("[data-job]").dataset.job].slice(-50))); this.render(); });
+    },
+    sync(d) {
+      // keep pages current while a job saves results: the company being shown, and the market's coverage counts
+      const running = new Set(d.active.flatMap(j => j.running.map(r => r.issuer_id)));
+      const m = location.hash.match(/^#\/c\/([^?]+)/), cur = m && decodeURIComponent(m[1]);
+      if (cur && this.prevRunning.has(cur) && !running.has(cur) && !runView.id) router(true);
+      const mm = location.hash.match(/^#\/m\/(\w+)/);
+      d.active.concat(d.recent).forEach(j => {
+        if (this.prevDone[j.id] != null && this.prevDone[j.id] !== j.done && mm && mm[1].toUpperCase() === j.market) marketCoverage(j.market);
+        this.prevDone[j.id] = j.done;
+      });
+      this.prevRunning = running;
+    },
+  };
+
+  const jobView = {
+    id: null, timer: null, status: "",
+    stop() { clearTimeout(this.timer); this.timer = null; this.id = null; },
+    async show(id, status) { this.stop(); this.id = id; this.status = status || ""; this.limit = 200; drawer.open('<div class="kicker">Market extraction</div><h3>Loading…</h3>', '<div class="skel" style="width:60%"></div>'); await this.tick(); },
+    async tick() {
+      const id = this.id; if (!id) return;
+      let j; try { j = await api(`/jobs/${id}?limit=${this.limit}${this.status ? "&status=" + this.status : ""}`); } catch { return; }
+      if (id !== this.id) return;
+      const c = j.counts;
+      $("#drawer-title").innerHTML = `<div class="kicker">Market extraction · ${esc(j.id)}</div><h3>${jobTitle(j)} · ${j.total} companies</h3><div class="small muted">${jobScope(j)} · ${jobSel(j)} · started ${esc(fmt.when(j.started_at))}${j.finished_at ? " · finished " + esc(fmt.when(j.finished_at)) : ""} · <span class="tag ${(JST[j.status] || ["", ""])[1]}">${(JST[j.status] || [j.status])[0]}</span></div>`;
+      const seg = [["", "All", j.total], ...Object.keys(ITEM).map(k => [k, ITEM[k][0], c[k] || 0]).filter(x => x[2])];
+      const rows = j.items.map(it => `<tr><td><span class="tag ${ITEM[it.status] ? ITEM[it.status][1] : ""}">${ITEM[it.status] ? ITEM[it.status][0] : esc(it.status)}</span>${it.attempts > 1 ? `<div class="tiny muted">${it.attempts} attempts</div>` : ""}</td>
+        <td><a href="#/c/${it.issuer_id}">${esc(it.name)}</a> <span class="mono tiny muted">${esc(it.ticker || "")}</span>
+          ${it.reasons ? `<div class="tiny muted">selected: ${esc(it.reasons.join("; "))}</div>` : ""}
+          ${it.result ? `<div class="tiny">${esc(it.result.slice(0, 260))}</div>` : ""}</td>
+        <td class="small n">${it.run_id ? `<a href="#" data-run="${it.run_id}">run</a>` : ""}${it.finished_at && it.started_at ? `<div class="tiny muted">${dur((new Date(it.finished_at) - new Date(it.started_at)) / 1000)}</div>` : ""}</td></tr>`).join("");
+      $("#drawer-body").innerHTML = `<div class="small muted">Each company runs the normal Extract &amp; Update. Click a company for its profile, or <i>run</i> for its stages and changes.</div>
+        <div class="seg" id="jseg" style="margin:10px 0;flex-wrap:wrap">${seg.map(([k, l, n]) => `<button class="${k === this.status ? "on" : ""}" data-s="${k}">${l} ${n}</button>`).join("")}</div>
+        <table class="tbl small"><tbody>${rows || '<tr><td class="muted">No companies with this status.</td></tr>'}</tbody></table>
+        ${j.items_total > j.items.length ? `<button class="btn sm ghost" id="jmore" style="margin-top:8px">Show more (${j.items_total - j.items.length} not shown)</button>` : ""}
+        ${j.events && j.events.length ? `<h3 style="margin-top:18px">Job history</h3><table class="tbl small"><tbody>${j.events.slice().reverse().map(e => `<tr><td class="small">${esc(fmt.when(e.at))}</td><td><b>${esc(e.action)}</b>${e.was ? ` <span class="muted">(was ${esc(e.was)})</span>` : ""}${e.requeued != null ? ` · ${e.requeued} requeued` : ""}${e.companies ? ` · ${e.companies} companies` : ""}</td><td class="tiny muted">${esc(e.by || "")}</td></tr>`).join("")}</tbody></table>` : ""}`;
+      $$("#jseg button").forEach(b => b.onclick = () => { this.status = b.dataset.s; this.tick(); });
+      $$("[data-run]", $("#drawer-body")).forEach(a => a.onclick = (e) => { e.preventDefault(); runView.show(a.dataset.run); });
+      if ($("#jmore")) $("#jmore").onclick = () => { this.limit += 300; this.tick(); };
+      clearTimeout(this.timer);
+      if (["running", "cancelling"].includes(j.status)) this.timer = setTimeout(() => this.tick(), 4000);
+    },
+  };
+
+  async function marketCoverage(code) {
+    const el = $("#mcov"); if (!el) return;
+    try { const m = await api("/market/" + code); el.innerHTML = coverageLine(m.coverage); } catch { }
+  }
+  const coverageLine = (cv) => `<b class="num" style="font-size:20px">${cv.verified}</b> companies with complete statements extracted &amp; checked · <b class="num">${cv.partial}</b> with partial figures only · <b class="num">${cv.incomplete}</b> with a newer filing still pending · <b class="num">${cv.filings}</b> with filings but nothing extracted · <b class="num">${cv.listing}</b> listing information only`;
+
+  async function openMarketJob(code, m, f) {
+    const exName = f.ex ? (m.exchanges.find(e => e.code === f.ex) || {}).short || f.ex : null;
+    const hasF = !!(f.q || f.cov);
+    const years = [...Array(12)].map((_, i) => new Date().getFullYear() - i);
+    const wrap = document.createElement("div");
+    wrap.className = "jdlg-wrap";
+    wrap.innerHTML = `<div class="jdlg card" role="dialog" aria-modal="true" aria-labelledby="jdlg-t">
+      <div class="row between"><div><div class="kicker">Extract market</div><h3 id="jdlg-t" style="margin:4px 0 0">${esc(m.name)}${exName ? " · " + esc(exName) : ""}</h3></div><button class="x" id="jdlg-x" aria-label="Close">×</button></div>
+      ${m.exchanges.length > 1 ? `<div class="small muted" style="margin-top:4px">Exchange: <b>${exName ? esc(exName) + " only" : "all exchanges"}</b> (the directory's exchange filter)</div>` : ""}
+      <fieldset class="jopts"><legend class="small muted">Companies</legend>
+        <label><input type="radio" name="jsel" value="all" ${!hasF ? "checked" : ""}> All companies in this market <b class="num" data-n="all">…</b></label>
+        <label><input type="radio" name="jsel" value="stale"> Companies with missing or outdated data <b class="num" data-n="stale">…</b>
+          <div class="tiny muted" id="jstale">Checked separately for prices, financial filings and company information.</div></label>
+        <label><input type="radio" name="jsel" value="filters" ${hasF ? "checked" : ""}> Companies matching the current directory filters <b class="num" data-n="filters">…</b>
+          <div class="tiny muted">${hasF ? [f.q ? `search “${esc(f.q)}”` : "", f.cov ? `coverage: ${esc(f.cov)}` : ""].filter(Boolean).join(" · ") : "no search or coverage filter set - same as all companies"}</div></label>
+      </fieldset>
+      <div class="xscope small" style="justify-content:flex-start">Scope <select id="jscope"><option value="latest">Latest reports</option><option value="range">Historical range…</option></select>
+        <span id="jrange" hidden>from <select id="jfrom">${years.map(y => `<option ${y === new Date().getFullYear() - 2 ? "selected" : ""}>${y}</option>`).join("")}</select> to <select id="jto">${years.map(y => `<option>${y}</option>`).join("")}</select></span></div>
+      <div class="tiny muted" style="margin-top:8px">Each company runs the normal Extract &amp; Update - prices, financial statements, profile and leadership${code === "EG" ? ", research" : ""}. Up to 3 companies at a time; documents already read by the current extractor are not downloaded or OCR'd again. You can keep browsing or close this tab; the job continues while the app is running.</div>
+      <div class="tiny" id="jbusy" style="margin-top:6px;color:var(--warn)"></div>
+      <div class="row between" style="margin-top:12px"><span class="small muted" id="jsum"></span><button class="btn primary" id="jgo" disabled>Start</button></div></div>`;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    $("#jdlg-x", wrap).onclick = close;
+    wrap.onclick = (e) => { if (e.target === wrap) close(); };
+    wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    $("#jscope", wrap).onchange = () => { $("#jrange", wrap).hidden = $("#jscope", wrap).value !== "range"; };
+    const body = (sel) => ({ selection: sel, exchange: f.ex || null, q: f.q || null, coverage: f.cov || null });
+    const pv = {};
+    const paint = () => {
+      const sel = $("input[name=jsel]:checked", wrap).value, p = pv[sel];
+      $("#jgo", wrap).disabled = !p || !p.count;
+      $("#jgo", wrap).textContent = p ? `Queue ${p.count.toLocaleString()} compan${p.count === 1 ? "y" : "ies"}` : "Start";
+      $("#jsum", wrap).textContent = p ? `${p.count.toLocaleString()} included${p.with_financials ? ` · ${p.with_financials.toLocaleString()} already have financials` : ""}` : "counting…";
+      $("#jbusy", wrap).textContent = p && p.already_queued ? `${p.already_queued} matching compan${p.already_queued === 1 ? "y is" : "ies are"} already queued in another unfinished job and will not be queued twice.` : "";
+    };
+    $$("input[name=jsel]", wrap).forEach(r => r.onchange = paint);
+    await Promise.all(["all", "stale", "filters"].map(async (sel) => {
+      try { pv[sel] = await api(`/market/${code}/jobs/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body(sel)) }); } catch { pv[sel] = null; }
+      const el = $(`[data-n=${sel}]`, wrap); if (el) el.textContent = pv[sel] ? pv[sel].count.toLocaleString() : "?";
+      if (sel === "stale" && pv.stale && pv.stale.by_domain) {
+        const b = pv.stale.by_domain, r = pv.stale.rules;
+        $("#jstale", wrap).innerHTML = `Prices ${b.prices} · financials ${b.financials} · company information ${b.company}. <span title="${esc(Object.entries(r).map(([k, v]) => k + ": " + v).join("\n"))}" style="text-decoration:underline dotted">Rules</span>: prices older than 4 days; financials missing, a newer filing not extracted, a failed check, or a period over 200 days old not checked for 7 days; profile older than 90 days.`;
+      }
+      paint();
+    }));
+    $("#jgo", wrap).onclick = async () => {
+      const sel = $("input[name=jsel]:checked", wrap).value;
+      const b = body(sel);
+      if ($("#jscope", wrap).value === "range") Object.assign(b, { scope: "range", from: +$("#jfrom", wrap).value, to: +$("#jto", wrap).value }); else b.scope = "latest";
+      $("#jgo", wrap).disabled = true; $("#jgo", wrap).innerHTML = '<span class="spin"></span> Queuing…';
+      try { await api(`/market/${code}/jobs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }); }
+      catch (e) { alert("Could not start: " + e.message); paint(); return; }
+      close(); localStorage.setItem("jobs.collapsed", "0"); jobsPanel.poll();
+    };
+    $("#jgo", wrap).focus();
+  }
 
   // ------------------------------------------------------------------ ticker
   async function ticker() {
@@ -184,7 +351,7 @@
         ${m.indices.filter(i => i.featured).slice(0, 4).map(i => `<div class="mrow"><b>${esc(i.short)}</b><span class="num">${i.latest ? fmt.n(i.latest.value) : "—"}</span><span class="num ${fmt.cls(i.latest && i.latest.change_pct)}" style="min-width:80px;text-align:right">${i.latest ? fmt.arrow(i.latest.change_pct) + " " + fmt.pct(i.latest.change_pct) : ""}</span></div>`).join("")}
       </a>`).join("")}</div>
       <div class="layout2 section"><div><div class="sh"><h2>Recent extraction runs</h2><span class="small muted">every run is logged with its sources and changes</span></div>
-        ${runs.length ? `<table class="tbl"><tbody>${runs.map(r => `<tr class="click" data-run="${r.id}"><td style="width:90px"><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope.replace("market:", "Market · "))}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small muted">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No runs yet. Open a company and click <b>Extract &amp; Update</b>.</div>`}</div>
+        ${runs.length ? `<table class="tbl"><tbody>${runs.map(r => `<tr class="click" data-run="${r.id}"><td style="width:90px"><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" || r.status === "paused" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope.replace("market:", "Market · "))}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small muted">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No runs yet. Open a company and click <b>Extract &amp; Update</b>.</div>`}</div>
         <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px"><h2>News & announcements</h2></div><div class="news" id="homenews"></div></div></div>`;
     $$("[data-run]").forEach(tr => tr.onclick = () => runView.show(tr.dataset.run));
     newsPanel($("#homenews"), "ALL", 12);
@@ -202,8 +369,8 @@
     const featured = m.indices.filter(i => i.featured), minor = m.indices.filter(i => !i.featured);
     view.innerHTML = `<section class="hero"><div><div class="kicker">Market · ${esc(m.currency)} · ${esc(m.timezone)}</div><h1 style="margin-top:8px">${esc(m.name)}</h1>
       <p>${m.exchanges.map(e => `<b>${esc(e.short)}</b> ${esc(e.name)} - ${e.listings.toLocaleString()} listed securities`).join(" · ")}</p></div>
-      <div style="text-align:right"><button class="btn teal" id="mrefresh">Refresh market data</button><div class="small muted" style="margin-top:6px">${m.last_run ? `Last refresh ${fmt.ago(m.last_run.started_at)}: ${esc(m.last_run.summary_text || m.last_run.status)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Not refreshed yet"}</div></div></section>
-      ${m.coverage ? `<div class="card card-b" style="margin-top:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><div class="kicker">Financial coverage</div><div style="margin-top:4px"><b class="num" style="font-size:20px">${m.coverage.verified}</b> companies with complete statements extracted &amp; checked · <b class="num">${m.coverage.partial}</b> with partial figures only · <b class="num">${m.coverage.incomplete}</b> with a newer filing still pending · <b class="num">${m.coverage.filings}</b> with filings but nothing extracted · <b class="num">${m.coverage.listing}</b> listing information only</div>
+      <div style="text-align:right"><div class="row" style="gap:8px;justify-content:flex-end"><button class="btn primary" id="mjob" title="Run Extract &amp; Update for many companies of this market, unattended">⟳ Extract Market</button><button class="btn teal" id="mrefresh">Refresh market data</button></div><div class="small muted" style="margin-top:6px">${m.last_run ? `Last refresh ${fmt.ago(m.last_run.started_at)}: ${esc(m.last_run.summary_text || m.last_run.status)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Not refreshed yet"}</div></div></section>
+      ${m.coverage ? `<div class="card card-b" style="margin-top:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><div class="kicker">Financial coverage</div><div style="margin-top:4px" id="mcov">${coverageLine(m.coverage)}</div>
         <div class="small muted" style="margin-top:2px">${code === "EG" ? "Open any company and click <b>Extract &amp; Update</b>: the desk discovers the issuer's investor-relations source, finds its latest annual and interim statements and extracts them - no configuration needed." : "Statements come from exchange disclosures or SEC filings."}</div></div>
         ${m.recent_discoveries && m.recent_discoveries.length ? `<div class="small"><div class="kicker" style="margin-bottom:4px">Gained financials through discovery</div>${m.recent_discoveries.map(r => `<a href="#/c/${r.id}">${esc(r.name)}</a> <span class="muted">(${r.n} figures, ${fmt.ago(r.at)})</span>`).join("<br>")}</div>` : ""}</div>` : ""}
       <div class="section"><div class="sh"><h2>Principal indices</h2><span class="small muted">latest stored observation · click an index for history and constituents</span></div>
@@ -217,6 +384,7 @@
         <div class="card" style="max-height:720px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody"></tbody></table></div>
         <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} roster: ${esc(e.roster_source || "not retrieved")} (${e.roster_at ? fmt.when(e.roster_at) : "—"})`).join(" · ")}</span><button class="btn sm ghost" id="dirmore" hidden>Show more</button></div></div>
         <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px"><h2>News & announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews"></div></div></div>`;
+    $("#mjob").onclick = () => openMarketJob(code, m, { q, ex, cov });
     $("#mrefresh").onclick = async () => { const r = await api(`/market/${code}/refresh`, { method: "POST" }); runView.show(r.run_id); activity.poll(); };
     $$("[data-run]").forEach(a => a.onclick = (e) => { e.preventDefault(); runView.show(a.dataset.run); });
     let off = 0, ex = "", q = "", cov = params.cov || "";
@@ -366,7 +534,7 @@
     sourcesView(id);
     peopleView(d);
     $("#filings").innerHTML = d.filings.length ? `<div class="card" style="max-height:460px;overflow:auto"><table class="tbl"><thead><tr><th>Document</th><th>Period</th><th>Published</th><th>First seen</th></tr></thead><tbody>${d.filings.map(f => `<tr><td><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.title || f.form)}</a><div class="tiny muted">${esc(f.form || "")} · ${esc(f.basis || "")} · ${esc(f.status || "")}</div></td><td class="small">${fmt.date(f.period_end)}</td><td class="small">${f.published_at ? esc(String(f.published_at).slice(0, 10)) : '<span class="na">not stated</span>'}</td><td class="small muted">${fmt.ago(f.first_seen)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">No filings located yet.</div>';
-    $("#runs").innerHTML = d.runs.length ? `<table class="tbl"><tbody>${d.runs.map(r => `<tr class="click" data-run="${r.id}"><td><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" ? "warn" : "bad"}">${r.status}</span>${r.scope === "legacy-import" ? '<div class="tiny muted">earlier engine</div>' : ""}</td><td class="small">${esc(r.summary_text || "in progress…")}</td><td class="n tiny muted">${fmt.when(r.started_at)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty small">No runs yet.</div>';
+    $("#runs").innerHTML = d.runs.length ? `<table class="tbl"><tbody>${d.runs.map(r => `<tr class="click" data-run="${r.id}"><td><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" || r.status === "paused" ? "warn" : "bad"}">${r.status}</span>${r.scope === "legacy-import" ? '<div class="tiny muted">earlier engine</div>' : ""}</td><td class="small">${esc(r.summary_text || "in progress…")}</td><td class="n tiny muted">${fmt.when(r.started_at)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty small">No runs yet.</div>';
     $$("#runs [data-run]").forEach(tr => tr.onclick = () => { if (!tr.dataset.run.startsWith("legacy")) runView.show(tr.dataset.run); });
     $("#srcs").innerHTML = `<div class="card"><table class="tbl small"><thead><tr><th>Provider</th><th>Kind</th><th>Source</th><th>Retrieved</th></tr></thead><tbody>${d.sources.map(s => `<tr><td><b>${esc(s.provider)}</b></td><td>${esc(s.kind)}</td><td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label || s.url)}</a>` : esc(s.label || "")}</td><td class="muted">${fmt.when(s.retrieved_at)}</td></tr>`).join("")}</tbody></table></div>`;
     // a finished run re-renders this page (router(true)); re-opening the same run from the link would loop forever
@@ -698,7 +866,7 @@
       }
     } catch (e) { /* server stopped - the run/ticker panels already report that */ }
   }
-  cmp.paint(); router(); ticker(); activity.poll(); buildCheck();
+  cmp.paint(); router(); ticker(); activity.poll(); jobsPanel.poll(); buildCheck();
   if (/[?&]about=1/.test(location.hash)) aboutView();
   setInterval(ticker, 60000);
   setInterval(buildCheck, 60000);

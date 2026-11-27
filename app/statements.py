@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 from datetime import date
 
 from . import db
@@ -72,6 +73,13 @@ AMOUNT = re.compile(r"^[\(\[\)]?\s*-?\s*\d{1,4}(?:[ ,. ]\d{3})+(?:\.\d{1,2})?\s
 DASH = re.compile(r"^[-–—]+$")
 NOTE = re.compile(r"^\(?-?\d{1,2}([-./]\d{1,2})?[a-z]?\)?$|^[\(\)]$|^\(?\d{1,2}\s*[-,&]\s*\d{1,2}\)?$")
 YEAR = re.compile(r"^\(?(19|20)\d\d\)?$")
+
+OCR_SLOTS = threading.Semaphore(2)   # concurrent Windows OCR processes across all workers
+
+
+def _ocr_run(*a, **k):
+    with OCR_SLOTS:
+        return subprocess.run(*a, **k)
 
 
 def is_amt(t):
@@ -143,7 +151,7 @@ def ocr_pages(path, pages, doc_hash, lang="en-US"):
             need.append(p)
     if need:
         ps = os.path.join(ROOT, "app", "ocr_words.ps1")
-        out = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, path, ",".join(map(str, need)), lang],
+        out = _ocr_run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, path, ",".join(map(str, need)), lang],
                              capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         txt = out.stdout.decode("utf-8", errors="replace").strip()
         data = json.loads(txt[txt.find("{"):]) if "{" in txt else {"pages": []}
@@ -737,7 +745,7 @@ def ocr_rendered(path, page, doc_hash, lang, scale):
         img.save(fn)
         try:
             ps = os.path.join(ROOT, "app", "ocr_words.ps1")
-            out = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, fn, str(page), lang],
+            out = _ocr_run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, fn, str(page), lang],
                                  capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             txt = out.stdout.decode("utf-8", errors="replace").strip()
             pg = json.loads(txt[txt.find("{"):])["pages"][0]

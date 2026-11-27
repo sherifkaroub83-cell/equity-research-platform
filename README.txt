@@ -118,3 +118,28 @@ SPEED, HISTORY, PRICE REVIEW, GOVERNANCE (27 Nov 2026)
   Timings per stage: python evidence\run_timings.py <run_id>
   Evidence: evidence\2026-11-28\RESULTS.md
 
+
+MARKET-WIDE EXTRACTION (28 Nov 2026)
+  Market page -> "Extract Market". Choose all companies, companies with missing or outdated data, or companies
+  matching the directory's current search / coverage filter; the exchange filter always applies. The dialog shows how
+  many companies will be queued before anything starts. Scope: Latest reports (default) or Historical range.
+  Each company runs the normal Extract & Update (prices, statements, profile, leadership, research where supported);
+  an issuer's other listings get their own price checks while financials are extracted once per issuer.
+  "Missing or outdated" (app\jobs.py RULES): prices - no quote, or older than 4 days and not checked today;
+  financials - none, a newer filing not extracted, a failed check, or a period >200 days old not checked for 7 days;
+  company - profile never / >90 days, leadership never checked.
+  The job and every company's progress are in the database (market_job, market_job_item); the company list is
+  snapshotted at start. At most 3 companies run at once across all jobs; the disclosure engine runs one at a time and
+  OCR two at a time. Requests are paced per source; Retry-After and temporary errors get backoff; a source that answers
+  with a bot challenge, asks for a long wait, or fails 3 times in a row is paused for every company (app\net.py) and
+  shown in the panel - no repeated requests.
+  The panel (bottom right, on every page) shows progress, the companies running and their stage, counts (queued,
+  running, successful = updated + checked with no change, incomplete, failed, skipped, cancelled), start and elapsed
+  time, and Pause / Resume / Cancel remaining / Retry failed. "Company results" lists every company with links to its
+  profile and run, and the job history (who paused / resumed, when).
+  Pause: no new company starts; running ones stop at the next stage boundary (everything finished is saved) and go back
+  to the queue. Cancel remaining: queued companies are cancelled, finished results stay, running ones finish.
+  Retry failed: re-queues the failed and incomplete companies only. After an application restart a running job shows
+  "interrupted" with its unfinished companies queued; click Resume. A company already being processed (company page,
+  another job) is never started twice.
+  Tests: python -m unittest tests.test_market_jobs -v     Evidence: evidence\2026-11-27-market\RESULTS.md

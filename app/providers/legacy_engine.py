@@ -10,6 +10,7 @@ It writes data/issuers/<id>.json; this module streams its progress lines and ret
 import json
 import os
 import subprocess
+import threading
 
 from ..db import ROOT
 from . import Provider, register
@@ -22,6 +23,9 @@ def registered_ir():
             return json.load(f)
     except Exception:
         return {}
+
+
+ENGINE_SLOT = threading.Semaphore(1)
 
 
 @register
@@ -51,6 +55,11 @@ class LegacyEngine(Provider):
         return None
 
     def run(self, issuer_id, on_line=None, timeout=1500):
+        # one engine process at a time: it rewrites shared files (dashboard, roster caches) and has its own crawler
+        with ENGINE_SLOT:
+            return self._run(issuer_id, on_line, timeout)
+
+    def _run(self, issuer_id, on_line=None, timeout=1500):
         ps = os.path.join(ROOT, "engine", "refresh.ps1")
         cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", ps, "company", issuer_id]
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

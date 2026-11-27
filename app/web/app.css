@@ -264,3 +264,19 @@ table{border-collapse:collapse;width:100%}
 
 .xscope{margin-top:8px;display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;color:var(--muted)}
 .xscope select{font:inherit;padding:2px 4px;border:1px solid var(--rule);background:var(--paper,#fff);border-radius:4px}
+/* market extraction: persistent job panel + start dialog */
+.jobpanel{position:fixed;right:14px;bottom:14px;width:min(400px,calc(100vw - 28px));max-height:72vh;overflow:auto;z-index:50;background:var(--card);border:1px solid var(--ink);border-radius:var(--r);box-shadow:0 10px 30px rgba(20,24,31,.22)}
+.jp-head{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--ink);color:#fff;position:sticky;top:0}
+.jp-head .muted{color:#C9C2B4}
+.jp-tog{border:0;background:transparent;color:#fff;font:600 12px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:2px 0}
+.jcard{padding:10px 12px;border-top:1px solid var(--rule-2)}
+.jcard:first-of-type{border-top:0}
+.jnow div{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spin.dark{display:inline-block;width:10px;height:10px;border:2px solid rgba(154,91,50,.25);border-top-color:var(--copper);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-1px}
+.jdlg-wrap{position:fixed;inset:0;background:rgba(20,24,31,.38);z-index:70;display:flex;align-items:center;justify-content:center;padding:16px}
+.jdlg{width:min(540px,100%);padding:18px 20px;max-height:92vh;overflow:auto}
+.jdlg .x{border:0;background:transparent;font-size:22px;line-height:1;color:var(--ink-2)}
+.jopts{border:1px solid var(--rule);border-radius:var(--r);margin:12px 0 10px;padding:6px 12px 10px}
+.jopts label{display:block;padding:7px 0;border-bottom:1px solid var(--rule-2);cursor:pointer}
+.jopts label:last-child{border-bottom:0}
+.jopts label b{margin-left:4px}

@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, extract, markets, providers
+from . import analytics, db, extract, jobs, markets, providers
 from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
@@ -107,7 +107,8 @@ def coverage_counts(market):
     return {k: db.scalar(f"SELECT COUNT(*) FROM issuer i WHERE i.market=? AND {v} AND EXISTS (SELECT 1 FROM listing l WHERE l.issuer_id=i.id AND l.is_primary=1)", (market,)) for k, v in COVERAGE_SQL.items()}
 
 
-def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None):
+def dir_where(market=None, q=None, exchange=None, coverage=None):
+    """The directory's filter, shared with market jobs so 'companies matching the current filters' is the same list."""
     where = ["l.is_primary=1"]
     args = []
     if coverage in COVERAGE_SQL:
@@ -121,7 +122,11 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
     if q:
         where.append("(i.name LIKE ? OR i.name_ar LIKE ? OR l.ticker LIKE ? OR l.isin LIKE ? OR i.legal_name LIKE ?)")
         args += [f"%{q}%", f"%{q}%", f"{q}%", f"{q}%", f"%{q}%"]
-    w = " AND ".join(where)
+    return " AND ".join(where), args
+
+
+def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None):
+    w, args = dir_where(market, q, exchange, coverage)
     total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
     rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.currency,
                        (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
@@ -219,6 +224,91 @@ def api_index(iid: str, range: str = "1Y"):
 def api_market_refresh(code: str):
     rid, new = markets.start_market_run(code.upper())
     return j({"run_id": rid, "started": new})
+
+
+# ---------------------------------------------------------------- market extraction jobs
+async def _body(request):
+    try:
+        b = await request.json()
+        return b if isinstance(b, dict) else {}
+    except Exception:
+        return {}
+
+
+def _job_args(code, b):
+    m = db.row("SELECT code FROM market WHERE code=?", (code.upper(),))
+    if not m:
+        raise HTTPException(404)
+    sel = b.get("selection") or "all"
+    if sel not in ("all", "stale", "filters"):
+        raise HTTPException(400, "selection must be all, stale or filters")
+    ex = b.get("exchange") or None
+    if ex and not db.scalar("SELECT 1 FROM exchange WHERE code=? AND market=?", (ex, m["code"])):
+        raise HTTPException(400, f"exchange {ex} is not in market {m['code']}")
+    cov = b.get("coverage") or None
+    if cov and cov not in COVERAGE_SQL:
+        raise HTTPException(400, "unknown coverage filter")
+    return m["code"], sel, ex, (b.get("q") or "").strip() or None, cov
+
+
+@app.post("/api/market/{code}/jobs/preview")
+async def api_job_preview(code: str, request: Request):
+    """How many companies a market job would queue, before it is started."""
+    mk, sel, ex, q, cov = _job_args(code, await _body(request))
+    return j(jobs.preview(mk, sel, ex, q, cov))
+
+
+@app.post("/api/market/{code}/jobs")
+async def api_job_create(code: str, request: Request):
+    """Body: {selection: all|stale|filters, exchange?, q?, coverage?, scope: latest|range, from?, to?}."""
+    b = await _body(request)
+    mk, sel, ex, q, cov = _job_args(code, b)
+    rng = None
+    if b.get("scope") == "range":
+        try:
+            y0, y1 = sorted((int(b.get("from")), int(b.get("to"))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "from/to years required")
+        if y0 < 1990 or y1 > date.today().year:
+            raise HTTPException(400, f"years must be between 1990 and {date.today().year}")
+        rng = (y0, y1)
+    try:
+        jid = jobs.create(mk, sel, ex, q, cov, rng, by=_client(request))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return j(jobs.get(jid, limit=0))
+
+
+@app.get("/api/jobs")
+def api_jobs():
+    return j(jobs.listing())
+
+
+@app.get("/api/jobs/{jid}")
+def api_job(jid: str, status: str = None, offset: int = 0, limit: int = 60):
+    try:
+        return j(jobs.get(jid, status or None, max(0, offset), max(0, min(limit, 500))))
+    except KeyError:
+        raise HTTPException(404)
+
+
+def _client(request):
+    ua = request.headers.get("user-agent", "")
+    m = re.search(r"(HeadlessChrome|Edg|OPR|Firefox|Chrome|Safari)/[\d.]+", ua)
+    return f"{m.group(0) if m else (ua[:40] or 'unknown client')} from {request.client.host if request.client else '?'}"
+
+
+@app.post("/api/jobs/{jid}/{action}")
+def api_job_action(jid: str, action: str, request: Request):
+    fn = {"pause": jobs.pause, "resume": jobs.resume, "cancel": jobs.cancel, "retry": jobs.retry_failed}.get(action)
+    if not fn:
+        raise HTTPException(404)
+    try:
+        return j(fn(jid, by=_client(request)))
+    except KeyError:
+        raise HTTPException(404)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.get("/api/company/{iid}")

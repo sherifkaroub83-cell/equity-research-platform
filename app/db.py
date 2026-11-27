@@ -349,6 +349,45 @@ CREATE TABLE IF NOT EXISTS run_change (
 CREATE INDEX IF NOT EXISTS ix_change_run ON run_change(run_id);
 
 -- Freshness per issuer and data domain: last attempt, last success, last change
+-- Market extraction jobs: the selected company list is snapshotted into market_job_item when the job starts
+CREATE TABLE IF NOT EXISTS market_job (
+  id TEXT PRIMARY KEY,
+  market TEXT NOT NULL,
+  exchange TEXT,                    -- exchange filter (NULL = every exchange in the market)
+  selection TEXT NOT NULL,          -- all | stale | filters
+  filters TEXT,                     -- JSON: directory filters used (q, coverage, exchange)
+  scope TEXT NOT NULL,              -- latest | range
+  rng_from INTEGER,
+  rng_to INTEGER,
+  status TEXT NOT NULL,             -- running | paused | cancelling | cancelled | done | interrupted
+  total INTEGER NOT NULL,
+  concurrency INTEGER NOT NULL DEFAULT 3,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  paused_at TEXT,
+  active_seconds REAL NOT NULL DEFAULT 0,
+  note TEXT,
+  events TEXT                       -- JSON list: every control action (create / pause / resume / cancel / retry / recover / finish) with time and client
+);
+CREATE TABLE IF NOT EXISTS market_job_item (
+  job_id TEXT NOT NULL REFERENCES market_job(id),
+  seq INTEGER NOT NULL,
+  issuer_id TEXT NOT NULL REFERENCES issuer(id),
+  name TEXT,
+  ticker TEXT,
+  status TEXT NOT NULL,             -- queued | running | updated | unchanged | partial | failed | skipped | cancelled
+  reasons TEXT,                     -- JSON: why it was selected (missing / outdated per domain)
+  run_id TEXT,
+  runs TEXT,                        -- JSON list of every run made for this item (retries, resumed checkpoints)
+  attempts INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  finished_at TEXT,
+  result TEXT,                      -- short outcome text
+  PRIMARY KEY (job_id, issuer_id)
+);
+CREATE INDEX IF NOT EXISTS ix_job_item_status ON market_job_item(job_id, status, seq);
+
 CREATE TABLE IF NOT EXISTS freshness (
   issuer_id TEXT NOT NULL REFERENCES issuer(id),
   domain TEXT NOT NULL,             -- prices | financials | company
@@ -554,6 +593,12 @@ def migrate(c):
     for k, t in dict(FILING_COLS, extractor_version="INTEGER").items():
         if k not in have:
             c.execute(f"ALTER TABLE filing ADD COLUMN {k} {t}")
+    have = {r[1] for r in c.execute("PRAGMA table_info(market_job)")}
+    if have and "events" not in have:
+        c.execute("ALTER TABLE market_job ADD COLUMN events TEXT")
+    have = {r[1] for r in c.execute("PRAGMA table_info(extraction_run)")}
+    if "job_id" not in have:
+        c.execute("ALTER TABLE extraction_run ADD COLUMN job_id TEXT")
     have = {r[1] for r in c.execute("PRAGMA table_info(fin_fact)")}
     for k, t in {"value_kind": "TEXT DEFAULT 'published'", "extractor_version": "INTEGER", "review_status": "TEXT", "reviewed_at": "TEXT", "review_note": "TEXT"}.items():
         if k not in have:
