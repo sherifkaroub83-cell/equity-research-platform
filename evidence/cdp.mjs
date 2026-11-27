@@ -2,13 +2,13 @@
 //   node evidence/cdp.mjs launch                 start headless Chrome with a debugging port (kept running)
 //   node evidence/cdp.mjs run <steps.json> <outdir>
 // steps: [{"open":"#/m/EG"}, {"newtab":"#/"}, {"closetab":true}, {"wait":1500}, {"until":"js expr", "timeout":60000},
-//         {"click":"css"}, {"type":["css","text"]}, {"eval":"js"}, {"shot":"name"}]
+//         {"click":"css"}, {"type":["css","text"]}, {"eval":"js"}, {"shot":"name", "full":true}, {"viewport":[390,844]}]
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const PORT = 9333, APP = "http://127.0.0.1:8765/";
+const PORT = 9333, APP = process.env.CDP_APP || "http://127.0.0.1:8765/";   // CDP_APP=http://127.0.0.1:8766/ drives a test instance
 const CH = path.join(os.homedir(), "AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe");
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -58,6 +58,8 @@ for (const s of steps) {
   if (s.open) { await tab.send("Page.navigate", { url: APP + s.open }); await sleep(1500); }
   if (s.newtab) { const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?${APP + s.newtab}`, { method: "PUT" })).json(); tab.close(); tab = await new Tab(t).connect(); await sleep(2500); }
   if (s.closetab) { const id = tab.t.id; tab.close(); await fetch(`http://127.0.0.1:${PORT}/json/close/${id}`); const left = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(x => x.type === "page" && x.url.startsWith(APP)).length; log.push({ closed: id, app_tabs_left: left }); console.log("closed tab", id, "app tabs left:", left); if (s.keepclosed) continue; }
+  if (s.viewport) { await tab.send("Emulation.setDeviceMetricsOverride", { width: s.viewport[0], height: s.viewport[1], deviceScaleFactor: 1, mobile: s.viewport[0] < 800 }); await sleep(600); }
+  if (s.reload) { await tab.send("Page.reload", { ignoreCache: true }); await sleep(2000); }
   if (s.wait) await sleep(s.wait);
   if (s.until) {
     const end = Date.now() + (s.timeout || 60000); let ok = false;

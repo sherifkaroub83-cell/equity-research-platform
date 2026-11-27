@@ -1120,6 +1120,7 @@ def active_run(issuer_id):
 def create_company_run(issuer_id, rng=None, job_id=None):
     """Register a run for this issuer. Returns (run, True), or (existing_run_id, False) when the issuer is already
     being processed - one issuer is never extracted by two runs at once."""
+    db.guard_extraction()
     with _active_lock:
         rid = _active.get(issuer_id)
         if rid:
@@ -1287,6 +1288,7 @@ def recover_stale_runs():
 def start_retry_run(filing_id):
     """'Retry extraction' for one saved filing: reuse the saved PDF and cached OCR with the current extractor."""
     from . import autoextract
+    db.guard_extraction()
     f = db.row("SELECT * FROM filing WHERE id=?", (filing_id,))
     if not f:
         raise KeyError(filing_id)

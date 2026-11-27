@@ -143,3 +143,32 @@ MARKET-WIDE EXTRACTION (28 Nov 2026)
   "interrupted" with its unfinished companies queued; click Resume. A company already being processed (company page,
   another job) is never started twice.
   Tests: python -m unittest tests.test_market_jobs -v     Evidence: evidence\2026-11-27-market\RESULTS.md
+
+GOLD, CURRENCY, IPOs AND UAE EXCHANGES (28 Nov 2026)
+  Every country page has three cards under the header, refreshed in the background on their own schedule (gold
+  every 30 min, FX hourly, IPOs every 6 h) and never on a page visit or by company extraction.
+  * Gold, per gram in the local currency, purity 24K/22K/21K/18K (default EG 21K, SA 21K, AE 22K, US 24K; the
+    choice is remembered). Egypt: iSagha dealer board (buy/sell; eDahab as fallback). UAE: Dubai Jewellery Group
+    daily rates when published. Otherwise - and for Saudi Arabia and the USA - a calculated metal value:
+    spot (Swissquote bid/ask mid, gold-api.com fallback) / 31.1034768 g x karat/24 x FX, labelled "calculated",
+    with its inputs and times. Changes compare only the same source, purity, currency and pricing basis.
+  * Currency: always 1 USD = x local. Egypt: CBE official buy/sell (published reference) and a daily composite
+    (market observation). Saudi/UAE: official peg plus the daily composite. USA: USD shown as the base currency.
+  * IPOs: card -> country IPO page (status filters, definitions) -> offering page (price, size, dates in local
+    time, eligibility, documents, sources, related news). Egypt/Saudi/UAE offerings come from
+    config\ipo-register.json (official documents where retrievable, otherwise named reports; each with the date it
+    was checked); the page flags headlines published after that check. USA: stockanalysis.com calendar, recent and
+    withdrawn lists. A failed refresh is shown as a failure, never as "no IPOs".
+  UAE: the company directory covers ADX (stockanalysis.com list - ADX's own list is token-protected), DFM and Nasdaq
+  Dubai, with an "All UAE" view, exchange cards (roster source, time, completeness, segments, indices) and
+  cross-listings (Orascom Construction on ADX) shown under every exchange they trade on, financials shared.
+  Company pages: the ownership card is no longer shown (data is still stored and extracted); key indicators use a
+  fixed grid with currency, unit, period, change basis and source trace, and mark missing metrics.
+
+ACTIVATING AN UPDATE WITHOUT INTERRUPTING EXTRACTION
+  START.cmd restarts an older running copy only when it is idle (no market job running or cancelling, no extraction
+  run in progress). While something is running it leaves it alone and says the update is pending.
+  ACTIVATE-WHEN-IDLE.cmd waits until the running copy is idle, then restarts it with the current code.
+  Test instance: set ERP_PORT=8766 and ERP_EXTRACTION_DISABLED=1 (company/market extraction is refused; jobs can be
+  created but no worker starts), point ERP_DB at a database copy, run python -m app --no-auto.
+  Tests: python -m unittest tests.test_marketdata -v      Evidence: evidence\2026-11-28-markets\RESULTS.md

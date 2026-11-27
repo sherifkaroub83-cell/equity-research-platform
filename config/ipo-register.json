@@ -1,0 +1,291 @@
+{
+  "about": "Initial public offerings in Egypt, Saudi Arabia and the UAE, entered from official offering documents where they exist and otherwise from named news reports (marked as such). Status is derived from the dates each time a page is shown; an explicit state is set only when a source announces a postponement, withdrawal or cancellation. Rights issues, tender offers and secondary placements are excluded (see 'excluded').",
+  "checked": {
+    "EG": {
+      "at": "2026-11-28",
+      "by": "web search + publisher pages",
+      "note": "EGX (bot protection) and FRA publish no machine-readable IPO list; offerings found through issuer announcements and the financial press. Misr Life Insurance's dates were updated on 28 Nov after the related-news check showed its price range and subscription."
+    },
+    "SA": {
+      "at": "2026-11-28",
+      "by": "web search",
+      "note": "No Saudi IPO with an open, upcoming or recent (90 days) subscription was found. saudiexchange.sa and cma.gov.sa reject automated requests, so this cannot be confirmed from the official calendars."
+    },
+    "AE": {
+      "at": "2026-11-28",
+      "by": "web search + DFM document feed",
+      "note": "DFM's offering documents are public (feeds.dfm.ae). adx.ae blocks automated requests (Cloudflare)."
+    }
+  },
+  "offerings": [
+    {
+      "id": "AE-DIP-2026",
+      "market": "AE",
+      "name": "DIP Holding Plc",
+      "ticker": "DIP",
+      "issuer_id": "AE-DIP",
+      "exchange_code": "AE-DFM",
+      "kind": "IPO",
+      "sector": "Real estate - industrial and logistics ground leases",
+      "summary": "DIFC-incorporated holding company of Dubai Investments Park Development Company, which operates Dubai Investments Park, a 23 million sqm platform of long-term infrastructure-enabled ground leases across logistics, industrial, residential and commercial uses. Subsidiary of Dubai Investments PJSC.",
+      "price_low": 1.1,
+      "price_high": 1.15,
+      "price_final": 1.12,
+      "currency": "AED",
+      "shares_offered": 1735243300,
+      "offer_size": 1943472496,
+      "sub_open": "2026-10-27",
+      "sub_close": "2026-11-03",
+      "sub_close_time": null,
+      "pricing_date": "2026-11-04",
+      "listing_date": "2026-11-11",
+      "dates_status": {
+        "sub_open": "confirmed",
+        "sub_close": "confirmed",
+        "pricing_date": "confirmed",
+        "listing_date": "confirmed"
+      },
+      "eligibility": [
+        "First tranche: individual subscribers (retail)",
+        "Second tranche: professional investors",
+        "Third tranche: eligible Dubai Investments PJSC group employees",
+        "Fourth tranche: eligible Dubai Investments PJSC shareholders"
+      ],
+      "documents": [
+        {
+          "label": "Offer price range and start of subscription (official announcement, DFM)",
+          "url": "https://feeds.dfm.ae/documents//2026/Oct/27/db113f7e-4ba3-4426-a76c-c68ef194643b/DIP%20Holding%20%20%20Price%20Range%20Announcement%20%20%20EN.Pdf.pdf",
+          "publisher": "Dubai Financial Market",
+          "date": "2026-10-27"
+        },
+        {
+          "label": "Offer price range announcement (issuer IPO site)",
+          "url": "https://ipo.dipark.com/assets/pdf/DIP_Holding_IPO_Price_Range_PR_EN.pdf",
+          "publisher": "DIP Holding",
+          "date": "2026-10-27"
+        }
+      ],
+      "sources": [
+        {
+          "label": "DFM announcement: price range AED 1.10-1.15, 1,735,243,300 shares (20%), subscription 27 Oct - 3 Nov 2026, final price expected 4 Nov, admission on or around 11 Nov",
+          "url": "https://feeds.dfm.ae/documents//2026/Oct/27/db113f7e-4ba3-4426-a76c-c68ef194643b/DIP%20Holding%20%20%20Price%20Range%20Announcement%20%20%20EN.Pdf.pdf",
+          "kind": "exchange",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "WAM: DIP Holding prices IPO at AED 1.12 per share",
+          "url": "https://www.wam.ae/en/article/17ib7wn-dip-holding-prices-ipo-aed112-per-share",
+          "kind": "state news agency",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Khaleej Times: shares up 5.35% on DFM debut (11 Nov 2026)",
+          "url": "https://www.khaleejtimes.com/business/dip-holding-shares-jump-over-5-per-cent-on-dfm-debut",
+          "kind": "news",
+          "checked": "2026-11-28"
+        }
+      ],
+      "notes": "Offer size = final price x shares offered (AED 1.12 x 1,735,243,300). The announcement does not print a subscription cutoff time. 180-day lock-up reported after listing.",
+      "news_query": "\"DIP Holding\" IPO"
+    },
+    {
+      "id": "EG-BQDC-2026",
+      "market": "EG",
+      "name": "Banque du Caire",
+      "ticker": "BQDC",
+      "issuer_id": "EG-EGS600K1C019",
+      "exchange_code": "EG-EGX",
+      "kind": "IPO",
+      "sector": "Banking",
+      "summary": "State-owned Egyptian commercial bank, a subsidiary of Banque Misr. Banque Misr sold 45% of Banque du Caire's capital (existing shares; the stake was raised from 30% after regulatory approval), so the proceeds went to the seller, not the bank.",
+      "price_low": 4.82,
+      "price_high": 5.3,
+      "price_final": 5.3,
+      "currency": "EGP",
+      "shares_offered": 6862500000,
+      "offer_size": 36371250000,
+      "sub_open": null,
+      "sub_close": "2026-10-28",
+      "sub_close_time": null,
+      "pricing_date": "2026-10-26",
+      "listing_date": "2026-11-02",
+      "dates_status": {
+        "sub_close": "reported - sources differ",
+        "pricing_date": "confirmed",
+        "listing_date": "confirmed"
+      },
+      "eligibility": [
+        "Private placement to qualified and institutional investors: about 6.519 billion shares (95%), closed 23 October 2026, about six times covered",
+        "Public offering in Egypt (retail): the remaining shares"
+      ],
+      "documents": [],
+      "sources": [
+        {
+          "label": "Issuer announcement (republished by bnok24): final offer price EGP 5.30, top of the EGP 4.82-5.30 range announced on 18 October",
+          "url": "https://www.bnok24.com/2026/10/banque-du-caire-announces-final-offer-price-at-the-top-end-of-the-range-following-the-largest-private-tranche-and-record-investor-demand-in-egx-ipo-history1/",
+          "kind": "issuer press release",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Arab Finance: final IPO price EGP 5.30 after the private placement closed",
+          "url": "http://arabfinance.com/en/news/newdetails/49009",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Arab Finance: trading on EGX begins on 2 November under BQDC",
+          "url": "http://arabfinance.com/en/news/newdetails/49047",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Issuer announcement (republished by bnok24): commencement of trading on the Egyptian Exchange",
+          "url": "https://www.bnok24.com/2026/11/banque-du-caire-announces-the-commencement-of-trading-of-its-shares-on-the-egyptian-exchange/",
+          "kind": "issuer press release",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Ahram Online: IPO added EGP 80.8 bn to EGX market value (FRA chairman)",
+          "url": "https://english.ahram.org.eg/UI/Front/Inner.aspx?NewsContentID=581488",
+          "kind": "news",
+          "checked": "2026-11-28"
+        }
+      ],
+      "notes": "Offer size = EGP 5.30 x 6,862,500,000 shares (about EGP 36.37 bn). The public subscription's closing date differs between sources (Arab Finance: purchase orders until 28 October; offerings completed on 29 October); the opening date was not found.",
+      "news_query": "\"Banque du Caire\" IPO"
+    },
+    {
+      "id": "EG-MNT-2026",
+      "market": "EG",
+      "name": "MNT Tech Holding for Financial Investments (MNT-Halan)",
+      "ticker": "HALN",
+      "issuer_id": "EG-EGS59231C018",
+      "exchange_code": "EG-EGX",
+      "kind": "IPO",
+      "sector": "Financial technology - consumer and SME lending, payments",
+      "summary": "Egyptian fintech group (MNT-Halan) offering consumer finance, micro and SME lending, payments and e-commerce through the Halan app.",
+      "price_low": null,
+      "price_high": null,
+      "price_final": 24.5,
+      "currency": "EGP",
+      "shares_offered": 320000000,
+      "offer_size": 7840000000,
+      "sub_open": "2026-10-07",
+      "sub_close": "2026-10-15",
+      "sub_close_time": null,
+      "pricing_date": null,
+      "listing_date": "2026-10-20",
+      "dates_status": {
+        "sub_open": "reported",
+        "sub_close": "reported",
+        "listing_date": "reported"
+      },
+      "eligibility": [
+        "Private placement to qualified and institutional investors",
+        "Public offering in Egypt (retail): 48 million shares"
+      ],
+      "documents": [],
+      "sources": [
+        {
+          "label": "EnterpriseAM: subscriptions open 7 Oct at EGP 24.5 per share; public subscription until 15 Oct for 48 million shares; base offering 320 million secondary shares (EGP 7.84 bn)",
+          "url": "https://enterpriseam.com/egypt/2026/10/07/mnts-subscriptions-open-today-at-egp-24-5-per-share/",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Arab Finance: MNT-Halan begins trading on EGX after strong IPO demand",
+          "url": "https://arabfinance.com/en/news/newdetails/mnt-halan-begins-trading-on-egx-after-strong-ipo-demand",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Zawya: MNT Tech Holding announces its intention to float on the Egyptian Exchange",
+          "url": "https://www.zawya.com/en/press-release/companies-news/mnt-tech-holding-for-financial-investments-sae-announces-its-intention-to-float-on-the-egyptian-exchange-1480803",
+          "kind": "issuer press release",
+          "checked": "2026-11-28"
+        }
+      ],
+      "notes": "Dates are from news reports; the FRA-approved prospectus and EGX listing notice could not be retrieved (egx.com.eg blocks automated access). The listing date is the debut reported by Arab Finance (item dated 20 Oct 2026). The offering sold existing shares held by MNT Investments B.V.",
+      "news_query": "\"MNT-Halan\" IPO"
+    },
+    {
+      "id": "EG-MISRLIFE-2026",
+      "market": "EG",
+      "name": "Misr Life Insurance",
+      "ticker": null,
+      "issuer_id": "EG-EGS632D1C010",
+      "exchange_code": "EG-EGX",
+      "kind": "IPO",
+      "sector": "Insurance - life",
+      "summary": "Egyptian life insurer owned by Misr Insurance Holding Company (wholly owned by the Sovereign Fund of Egypt), which is selling 15% of the capital: 750 million existing shares. EFG Hermes is sole global coordinator and bookrunner.",
+      "price_low": 12.0,
+      "price_high": 13.6,
+      "price_final": null,
+      "currency": "EGP",
+      "shares_offered": 750000000,
+      "offer_size": null,
+      "sub_open": "2026-11-24",
+      "sub_close": "2026-11-30",
+      "sub_close_time": null,
+      "pricing_date": "2026-11-28",
+      "listing_date": "2026-12-03",
+      "dates_status": {
+        "sub_open": "reported",
+        "sub_close": "reported",
+        "pricing_date": "expected",
+        "listing_date": "expected"
+      },
+      "eligibility": [
+        "Private placement (book-building) to qualified investors in Egypt and selected countries outside the United States: 24-27 November 2026",
+        "Public offering in Egypt (retail): 24-30 November 2026; retail investors subscribe at the top of the range and the difference is refunded once the final price is set"
+      ],
+      "documents": [],
+      "sources": [
+        {
+          "label": "Arab Finance: Misr Life Insurance opens IPO subscriptions on November 24",
+          "url": "http://arabfinance.com/en/news/newdetails/50114",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Issuer announcement (republished by FintechGate): indicative price range for the IPO on the Egyptian Exchange",
+          "url": "http://www.fintechgate.net/258341",
+          "kind": "issuer press release",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "EnterpriseAM: books open at EGP 12.00-13.60 a share; BDO fair value EGP 13.82; expected timetable (price ~28 Nov, trading ~3 Dec)",
+          "url": "https://enterpriseam.com/egypt/2026/11/24/misr-life-insurance-opens-its-ipo-books-with-the-whole-price-range-below-fair-value/",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "Arab Finance: public tranche 0.189x covered on the first subscription day",
+          "url": "http://arabfinance.com/en/news/newdetails/50159",
+          "kind": "news",
+          "checked": "2026-11-28"
+        },
+        {
+          "label": "AGBI: Misr Life Insurance to raise up to $185m from Egypt listing",
+          "url": "https://www.agbi.com/markets/2026/11/misr-life-insurance-to-raise-up-to-184m-from-egypt-listing/",
+          "kind": "news",
+          "checked": "2026-11-28"
+        }
+      ],
+      "notes": "Offer size EGP 9.0-10.2 bn at the range (750 million shares x EGP 12.00-13.60). The public subscription closes on 30 November; 27 November is the close of the private placement. No cutoff time is published in the sources found, so the close is shown as a date only (Cairo). The FRA-approved subscription notice itself could not be retrieved (egx.com.eg and fra.gov.eg publish it as scanned PDFs behind bot protection).",
+      "news_query": "\"Misr Life Insurance\" IPO"
+    }
+  ],
+  "excluded": [
+    {
+      "name": "Abu Dhabi Islamic Bank - AED 1.75 bn rights issue (ADX)",
+      "reason": "rights issue, not an IPO (new-share subscription 10-24 Nov 2026)",
+      "url": "https://www.khaleejtimes.com/business/adib-opens-trading-for-dh175-billion-rights-issue-key-dates-investors-should-know"
+    },
+    {
+      "name": "Emaar Properties tender offer (DFM)",
+      "reason": "tender offer, not an IPO",
+      "url": null
+    }
+  ]
+}

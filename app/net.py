@@ -109,7 +109,7 @@ def _retry_after(r):
             return None
 
 
-def get(url, headers=None, timeout=30, ua=None, accept=None, follow=True, retries=2):
+def get(url, headers=None, timeout=30, ua=None, accept=None, follow=True, retries=2, data=None):
     h = {"User-Agent": ua or BROWSER_UA, "Accept-Language": "en,ar;q=0.8"}
     if accept:
         h["Accept"] = accept
@@ -123,7 +123,8 @@ def get(url, headers=None, timeout=30, ua=None, accept=None, follow=True, retrie
             raise FetchError(f"{host} paused until {time.strftime('%H:%M', time.localtime(b['until']))} after {b['reason']} - request not sent", "blocked", url)
         _pace(host)
         try:
-            r = httpx.get(url, headers=h, timeout=timeout, follow_redirects=follow)
+            r = (httpx.post(url, data=data, headers=h, timeout=timeout, follow_redirects=follow) if data is not None
+                 else httpx.get(url, headers=h, timeout=timeout, follow_redirects=follow))
         except httpx.HTTPError as e:
             transient = isinstance(e, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
             if transient and attempt < min(retries, 1):     # one quick retry; a dead host should not cost minutes
@@ -148,6 +149,11 @@ def get(url, headers=None, timeout=30, ua=None, accept=None, follow=True, retrie
             return r
         _ok(host)
         return r
+
+
+def post(url, data, **kw):
+    """Form POST with the same pacing, retry and circuit-breaker rules as get()."""
+    return get(url, data=data, **kw)
 
 
 def sha(content: bytes):

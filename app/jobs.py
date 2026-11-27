@@ -208,6 +208,8 @@ def _claim(jid):
 
 
 def _ensure_manager(jid):
+    if db.extraction_disabled():     # test instance: jobs can be created and inspected, but no worker starts
+        return
     with _mlock:
         t = _managers.get(jid)
         if t and t.is_alive():

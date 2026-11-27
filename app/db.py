@@ -388,6 +388,96 @@ CREATE TABLE IF NOT EXISTS market_job_item (
 );
 CREATE INDEX IF NOT EXISTS ix_job_item_status ON market_job_item(job_id, status, seq);
 
+-- ---------------------------------------------------------------- market data independent of company extraction
+-- gold: one row per published (or calculated) observation; basis keeps local dealer quotes, jeweller-group rates and
+-- calculated metal values apart so a percentage change only ever compares like with like
+CREATE TABLE IF NOT EXISTS gold_obs (
+  id INTEGER PRIMARY KEY,
+  market TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  basis TEXT NOT NULL,              -- dealer-quote | jeweller-group | calculated
+  karat INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'gram',
+  buy REAL,                         -- price at which the dealer buys from the public (what you receive when selling)
+  sell REAL,                        -- price at which the dealer sells to the public (what you pay)
+  value REAL,                       -- single published price, or the calculated metal value
+  making_included INTEGER,          -- 1 / 0 when the source states it, NULL = not stated
+  vat_included INTEGER,
+  obs_time TEXT NOT NULL,           -- as published by the source (UTC)
+  retrieved_at TEXT NOT NULL,
+  source_url TEXT,
+  inputs TEXT,                      -- JSON: for calculated values, the spot and FX observations used
+  note TEXT,
+  UNIQUE(market, provider, basis, karat, obs_time)
+);
+CREATE INDEX IF NOT EXISTS ix_gold_obs ON gold_obs(market, basis, karat, obs_time);
+
+-- FX: always quoted as 1 USD = rate units of the local currency
+CREATE TABLE IF NOT EXISTS fx_obs (
+  id INTEGER PRIMARY KEY,
+  quote TEXT NOT NULL,              -- EGP / SAR / AED
+  provider TEXT NOT NULL,
+  rate_type TEXT NOT NULL,          -- official-buy-sell | official-peg | market-composite | spot
+  buy REAL, sell REAL, mid REAL,
+  obs_time TEXT NOT NULL,
+  retrieved_at TEXT NOT NULL,
+  source_url TEXT,
+  note TEXT,
+  UNIQUE(quote, provider, rate_type, obs_time)
+);
+CREATE INDEX IF NOT EXISTS ix_fx_obs ON fx_obs(quote, rate_type, obs_time);
+
+-- spot gold in USD per troy ounce (input to calculated values)
+CREATE TABLE IF NOT EXISTS spot_obs (
+  id INTEGER PRIMARY KEY,
+  instrument TEXT NOT NULL,         -- XAUUSD
+  provider TEXT NOT NULL,
+  bid REAL, ask REAL, mid REAL,
+  obs_time TEXT NOT NULL,
+  retrieved_at TEXT NOT NULL,
+  source_url TEXT,
+  UNIQUE(instrument, provider, obs_time)
+);
+
+-- IPOs: one row per offering (never a rights issue or a secondary offering)
+CREATE TABLE IF NOT EXISTS ipo_offering (
+  id TEXT PRIMARY KEY,
+  market TEXT NOT NULL,
+  origin TEXT NOT NULL,             -- register (official documents, checked by hand) | stockanalysis (US calendar)
+  name TEXT NOT NULL,
+  ticker TEXT,
+  issuer_id TEXT,                   -- the issuer page in this desk, when the company is already in a roster
+  kind TEXT NOT NULL DEFAULT 'IPO', -- IPO | SPAC IPO | direct listing
+  exchange_code TEXT,
+  sector TEXT,
+  summary TEXT,
+  logo_url TEXT,
+  state TEXT,                       -- explicit state only where a source says so: postponed | withdrawn | cancelled
+  price_low REAL, price_high REAL, price_final REAL, currency TEXT,
+  shares_offered REAL, offer_size REAL,
+  sub_open TEXT, sub_close TEXT, sub_close_time TEXT,   -- local dates; cutoff time only when published
+  pricing_date TEXT, listing_date TEXT,
+  dates_status TEXT,                -- JSON {field: 'confirmed' | 'expected' | 'tentative'}
+  eligibility TEXT,                 -- JSON list of tranches as published
+  documents TEXT,                   -- JSON [{label, url, publisher, date}]
+  sources TEXT,                     -- JSON [{label, url, kind, checked}]
+  notes TEXT,
+  first_seen TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ipo_news (
+  id INTEGER PRIMARY KEY,
+  ipo_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  publisher TEXT,
+  published_at TEXT,
+  url TEXT NOT NULL,
+  dedupe TEXT NOT NULL,
+  first_seen TEXT NOT NULL,
+  UNIQUE(ipo_id, dedupe)
+);
+
 CREATE TABLE IF NOT EXISTS freshness (
   issuer_id TEXT NOT NULL REFERENCES issuer(id),
   domain TEXT NOT NULL,             -- prices | financials | company
@@ -603,6 +693,19 @@ def migrate(c):
     for k, t in {"value_kind": "TEXT DEFAULT 'published'", "extractor_version": "INTEGER", "review_status": "TEXT", "reviewed_at": "TEXT", "review_note": "TEXT"}.items():
         if k not in have:
             c.execute(f"ALTER TABLE fin_fact ADD COLUMN {k} {t}")
+
+
+class ExtractionDisabled(RuntimeError):
+    """Raised when a company/market extraction is requested in an instance started with ERP_EXTRACTION_DISABLED=1."""
+
+
+def extraction_disabled():
+    return os.environ.get("ERP_EXTRACTION_DISABLED") == "1"
+
+
+def guard_extraction():
+    if extraction_disabled():
+        raise ExtractionDisabled("Extraction is disabled in this instance (ERP_EXTRACTION_DISABLED=1): a test copy on a database snapshot, so it sends no extraction requests.")
 
 
 def write_lock():

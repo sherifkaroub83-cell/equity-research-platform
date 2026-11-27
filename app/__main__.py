@@ -33,6 +33,19 @@ def _auto_refresh():
             time.sleep(2)
 
 
+def _uae_roster():
+    """One-time ADX directory import (a later start re-reads it only if it never succeeded)."""
+    time.sleep(8)
+    if db.kv_get("roster_coverage:AE-ADX"):
+        return
+    try:
+        from . import uae
+        rep = uae.import_adx()
+        print(f"ADX directory imported: {rep['added_listings']} listings ({rep['added_issuers']} new companies, {len(rep['linked_existing_issuer'])} linked to companies already listed elsewhere)")
+    except Exception as e:
+        db.kv_set("roster_import_error:AE-ADX", {"at": db.now_iso(), "error": f"{type(e).__name__}: {e}"})
+
+
 def _running_installation():
     """Ask whatever holds the port who it is. None = not this app or an older build without /api/about."""
     import json
@@ -75,6 +88,27 @@ def _stop(pid):
     return False
 
 
+def _busy():
+    """What the running copy is doing: (busy?, description). Unknown counts as busy - never restart blind."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/jobs", timeout=10) as r:
+            jobs = json.loads(r.read())
+        with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/runs?limit=40", timeout=10) as r:
+            runs = json.loads(r.read())
+    except Exception as e:
+        return True, f"could not ask the running copy what it is doing ({type(e).__name__})"
+    act = [j for j in jobs.get("active", []) if j.get("status") in ("running", "cancelling")]
+    run = [r for r in runs if r.get("status") == "running"]
+    if act or run:
+        parts = [f"market job {j['id']} ({j.get('done', 0)}/{j.get('total', '?')} companies, {j['status']})" for j in act]
+        if run and not act:
+            parts.append(f"{len(run)} extraction run(s) in progress")
+        return True, "; ".join(parts)
+    return False, "idle"
+
+
 def main():
     url = f"http://127.0.0.1:{PORT}/"
     here = os.path.normcase(os.path.abspath(db.ROOT))
@@ -91,6 +125,18 @@ def main():
                 webbrowser.open(url)
             return
         if same_dir:
+            busy, what = _busy()
+            while busy and "--when-idle" in sys.argv:
+                print(f"{datetime.now():%H:%M} waiting before activating the update: {what}")
+                time.sleep(120)
+                busy, what = _busy()
+            if busy:
+                print(f"An older copy of THIS app is running and is busy: {what}.")
+                print("It was NOT restarted, so the extraction continues. The update will be activated by the next start once")
+                print("the extraction has finished (or run ACTIVATE-WHEN-IDLE.cmd to activate it automatically then).")
+                if "--no-browser" not in sys.argv:
+                    webbrowser.open(url)
+                return
             pid = about["pid"] if about else owner["pid"]
             print(f"An older copy of THIS app is running (PID {pid}, build {about.get('build') if about else 'unknown - predates build ids'}). Restarting it with the current code ...")
             if not _stop(pid):
@@ -111,8 +157,14 @@ def main():
     n = jobs.recover()
     if n:
         print(f"{n} market extraction job(s) were interrupted by the last shutdown - open the app and click Resume to continue.")
-    if "--no-auto" not in sys.argv:
+    if "--no-auto" not in sys.argv and not db.extraction_disabled():
         threading.Thread(target=_auto_refresh, daemon=True).start()
+    if db.extraction_disabled():
+        print("Extraction is DISABLED in this instance (ERP_EXTRACTION_DISABLED=1): company and market extraction requests are refused.")
+    if "--no-feeds" not in sys.argv:
+        from . import marketdata
+        marketdata.start_background()      # gold, FX and IPOs: own schedule, independent of the extraction queue
+        threading.Thread(target=_uae_roster, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     print(f"Equity Research Platform running at {url}  (close this window to stop)")

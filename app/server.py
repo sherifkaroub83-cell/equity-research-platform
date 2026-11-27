@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, extract, jobs, markets, providers
+from . import analytics, db, extract, ipos, jobs, marketdata, markets, providers, uae
 from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
@@ -32,6 +32,11 @@ def _build_id():
 
 
 BUILD = _build_id()
+
+
+@app.exception_handler(db.ExtractionDisabled)
+async def _extraction_disabled(request: Request, exc: db.ExtractionDisabled):
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 @app.middleware("http")
@@ -107,18 +112,40 @@ def coverage_counts(market):
     return {k: db.scalar(f"SELECT COUNT(*) FROM issuer i WHERE i.market=? AND {v} AND EXISTS (SELECT 1 FROM listing l WHERE l.issuer_id=i.id AND l.is_primary=1)", (market,)) for k, v in COVERAGE_SQL.items()}
 
 
+LISTED = "(l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2))"
+EXCHANGE_SQL = f"""SELECT e.*, (SELECT COUNT(DISTINCT l.issuer_id) FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=e.code AND {LISTED}) listings,
+                    (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
+                    (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code ORDER BY s.retrieved_at DESC LIMIT 1) roster_source,
+                    (SELECT s.url FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code ORDER BY s.retrieved_at DESC LIMIT 1) roster_url,
+                    (SELECT COUNT(*) FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=e.code AND i.market<>e.market) cross_listings
+                    FROM exchange e WHERE e.market=? ORDER BY e.code"""
+
+
+def exchanges(code):
+    ex = db.rows(EXCHANGE_SQL, (code,))
+    for e in ex:
+        e["coverage"] = uae.coverage(e["code"])
+        e["indices"] = db.rows("SELECT id, short, name FROM stock_index WHERE exchange_code=? ORDER BY sort", (e["code"],))
+    return ex
+
+
 def dir_where(market=None, q=None, exchange=None, coverage=None):
     """The directory's filter, shared with market jobs so 'companies matching the current filters' is the same list."""
-    where = ["l.is_primary=1"]
+    # a listing counts in a market or exchange view when it is the issuer's main share line there, or a cross-listing
+    # of an issuer from another market (Orascom Construction on ADX): one row per issuer, financials shared
+    where = [LISTED]
     args = []
     if coverage in COVERAGE_SQL:
         where.append(COVERAGE_SQL[coverage])
-    if market:
-        where.append("i.market=?")
-        args.append(market)
     if exchange:
         where.append("l.exchange_code=?")
         args.append(exchange)
+    elif market:
+        where.append("substr(l.exchange_code,1,2)=?")
+        args.append(market)
+        # several listings in the same market (DFM + ADX): show the issuer once, on its first listing there
+        where.append(f"l.id=(SELECT l2.id FROM listing l2 WHERE l2.issuer_id=i.id AND substr(l2.exchange_code,1,2)=? AND (l2.is_primary=1 OR i.market<>substr(l2.exchange_code,1,2)) ORDER BY l2.is_primary DESC, l2.id LIMIT 1)")
+        args.append(market)
     if q:
         where.append("(i.name LIKE ? OR i.name_ar LIKE ? OR l.ticker LIKE ? OR l.isin LIKE ? OR i.legal_name LIKE ?)")
         args += [f"%{q}%", f"%{q}%", f"{q}%", f"{q}%", f"%{q}%"]
@@ -146,10 +173,7 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
 def api_markets():
     out = []
     for m in db.rows("SELECT * FROM market ORDER BY sort"):
-        ex = db.rows("""SELECT e.*, (SELECT COUNT(*) FROM listing l WHERE l.exchange_code=e.code AND l.is_primary=1) listings,
-                        (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
-                        (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_source
-                        FROM exchange e WHERE e.market=? ORDER BY e.code""", (m["code"],))
+        ex = exchanges(m["code"])
         idx = [index_card(r, 60) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (m["code"],))]
         covered = db.scalar("SELECT COUNT(DISTINCT issuer_id) FROM fin_fact f JOIN issuer i ON i.id=f.issuer_id WHERE i.market=?", (m["code"],))
         out.append({**m, "exchanges": ex, "indices": idx, "with_financials": covered, "refreshed": db.kv_get(f"market_refreshed:{m['code']}")})
@@ -162,16 +186,64 @@ def api_market(code: str):
     if not m:
         raise HTTPException(404)
     code = m["code"]
-    ex = db.rows("""SELECT e.*, (SELECT COUNT(*) FROM listing l WHERE l.exchange_code=e.code AND l.is_primary=1) listings,
-                    (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
-                    (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_source,
-                    (SELECT s.url FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code LIMIT 1) roster_url
-                    FROM exchange e WHERE e.market=? ORDER BY e.code""", (code,))
+    ex = exchanges(code)
     idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
     run = db.row("SELECT * FROM extraction_run WHERE scope=? ORDER BY started_at DESC LIMIT 1", (f"market:{code}",))
     recent = db.rows("""SELECT i.id, i.name, MAX(f.first_seen) at, COUNT(*) n FROM fin_fact f JOIN issuer i ON i.id=f.issuer_id
                         WHERE i.market=? AND f.method LIKE '%column heading verified%' GROUP BY i.id ORDER BY at DESC LIMIT 6""", (code,))
-    return j({**m, "exchanges": ex, "indices": idx, "last_run": run, "refreshed": db.kv_get(f"market_refreshed:{code}"), "coverage": coverage_counts(code), "recent_discoveries": recent})
+    w, a = dir_where(code)
+    total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", a)
+    return j({**m, "exchanges": ex, "indices": idx, "last_run": run, "directory_total": total, "refreshed": db.kv_get(f"market_refreshed:{code}"), "coverage": coverage_counts(code), "recent_discoveries": recent})
+
+
+# ---------------------------------------------------------------- gold, FX, IPOs (stored observations; refreshed in the background)
+def _market(code):
+    code = code.upper()
+    if code not in marketdata.MARKETS:
+        raise HTTPException(404)
+    return code
+
+
+@app.get("/api/market/{code}/gold")
+def api_gold(code: str):
+    return j(marketdata.gold_view(_market(code)))
+
+
+@app.get("/api/market/{code}/fx")
+def api_fx(code: str):
+    return j(marketdata.fx_view(_market(code)))
+
+
+@app.get("/api/market/{code}/ipos")
+def api_ipos(code: str):
+    return j(ipos.market_view(_market(code)))
+
+
+@app.get("/api/ipo/{ipo_id}")
+def api_ipo(ipo_id: str):
+    o = ipos.detail(ipo_id)
+    if not o:
+        raise HTTPException(404)
+    return j(o)
+
+
+@app.get("/api/marketdata/status")
+def api_md_status():
+    return j({f: {**(db.kv_get(f"md_status:{f}") or {}), "interval_minutes": (marketdata.INTERVALS.get(f) or ipos.INTERVAL) // 60} for f in ("gold", "fx", "ipo")})
+
+
+@app.post("/api/marketdata/{feed}/refresh")
+def api_md_refresh(feed: str):
+    """Manual refresh, at most once every 5 minutes per feed (the background schedule does the rest)."""
+    if feed not in ("gold", "fx", "ipo"):
+        raise HTTPException(404)
+    st = db.kv_get(f"md_status:{feed}") or {}
+    if st.get("last_attempt"):
+        from datetime import datetime, timezone
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(st["last_attempt"].replace("Z", "+00:00"))).total_seconds()
+        if age < 300:
+            return j({**st, "skipped": f"refreshed {int(age)} s ago; next manual refresh allowed in {int(300 - age)} s"})
+    return j(marketdata.refresh(feed))
 
 
 @app.get("/api/directory")
@@ -794,7 +866,7 @@ def api_about():
     from .stmt_rules import EXTRACTOR_VERSION
     return j({"app": "Equity Research Desk", "version": APP_VERSION, "build": BUILD, "extractor_version": EXTRACTOR_VERSION,
               "started_at": STARTED_AT, "project_dir": ROOT, "database": os.path.abspath(db.DB_PATH),
-              "database_overridden": bool(os.environ.get("ERP_DB")), "web_dir": WEB, "pid": os.getpid(),
+              "database_overridden": bool(os.environ.get("ERP_DB")), "extraction_disabled": db.extraction_disabled(), "web_dir": WEB, "pid": os.getpid(),
               "python": sys.executable, "cwd": os.getcwd(), "port": int(os.environ.get("ERP_PORT", "8765"))})
 
 

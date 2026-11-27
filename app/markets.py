@@ -263,6 +263,7 @@ def plan_market(market):
 
 
 def start_market_run(market):
+    db.guard_extraction()
     with _lock:
         rid = _active.get(market)
         if rid:
