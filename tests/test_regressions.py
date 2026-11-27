@@ -199,6 +199,51 @@ class OrascomStatements(unittest.TestCase):
         self.assertTrue(all(a["ok"] for a in assess(self.res["found"]["income"][0]).values()))
 
 
+class SmallValueStatements(unittest.TestCase):
+    """Quarterly statements in '$ millions' have mostly 2-digit decimals ('91.8', '(53.9)'); with a 4-digit minimum the
+    page had 5 'amounts' and was not recognised (Orascom Q1 2024/2025/2026 income statements)."""
+
+    def test_small_decimals_count_only_in_value_columns(self):
+        W = 600
+        self.assertTrue(S.is_amt_at({"t": "91.8", "x0": 530}, W))
+        self.assertTrue(S.is_amt_at({"t": "(53.9)", "x0": 470}, W))
+        self.assertFalse(S.is_amt_at({"t": "6.1", "x0": 200}, W))       # a decimal note reference on the left
+        self.assertTrue(S.is_amt_at({"t": "1,468.4", "x0": 100}, W))
+        self.assertFalse(S.is_amt_at({"t": "2026", "x0": 500}, W))
+
+
+class PeriodWording(unittest.TestCase):
+    """'Three-month period' / 'Nine-month' (hyphenated) were not read as period lengths, so DIB's quarter columns took
+    the title's nine months and the duplicate-period rule refused them; OCR 'AED'OOO' left a bank balance sheet unscaled."""
+
+    def test_hyphenated_lengths(self):
+        for t, m in (("Three-month period ended", 3), ("Nine-month ended 2026", 9), ("six-month period", 6), ("3-month period", 3)):
+            self.assertEqual(S.months_in(t), m, t)
+
+    def test_ocr_thousands(self):
+        self.assertEqual(S.scale_currency("30 September 2026 AED'OOO"), (1000, "AED"))
+        self.assertEqual(S.scale_currency("(AED 000)"), (1000, "AED"))
+
+    def test_fiscal_year_june(self):
+        docs = [discovery.classify("Financial statements", u) for u in (
+            "https://x/Full-year-F.S-June-2025.pdf", "https://x/Sep-30-2025-FS_English-version.pdf", "https://x/FY-2025-Financial-Statements.pdf")]
+        discovery.apply_fiscal_year(docs, 6)
+        self.assertEqual([(d["period_end"], d["months"]) for d in docs], [("2025-06-30", 12), ("2025-09-30", 3), ("2025-06-30", 12)])
+
+    def test_publication_date_is_not_a_period_end(self):
+        self.assertNotEqual(discovery.classify("", "https://x/Release-14-8-2025.pdf").get("period_end"), "2025-08-14")
+
+
+class RegisteredTitles(unittest.TestCase):
+    """DFM disclosure titles: '3rd QTR' and 'for the year of 2025' were not understood, so FY statements were treated as interim."""
+
+    def test_dfm_titles(self):
+        c = discovery.classify("Financial statements for the 3rd QTR of 2026", "https://x/a.pdf")
+        self.assertEqual((c["period_end"], c["months"], c["is_annual"]), ("2026-09-30", 9, False))
+        c = discovery.classify("Financial statements for the year of 2025", "https://x/a.pdf")
+        self.assertEqual((c["period_end"], c["months"], c["is_annual"]), ("2025-12-31", 12, True))
+
+
 class CoverageRules(unittest.TestCase):
     """One stored liability figure displayed a complete balance sheet."""
 

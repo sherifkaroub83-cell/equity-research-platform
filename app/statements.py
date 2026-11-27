@@ -78,6 +78,15 @@ def is_amt(t):
     return bool(AMOUNT.match(t)) and len(re.sub(r"\D", "", t)) >= 4 and not YEAR.match(t)
 
 
+SMALL_DEC = re.compile(r"^\(?-?\d{1,3}\.\d{1,2}\)?$")
+
+
+def is_amt_at(tok, width):
+    """An amount token on a page. Small decimals ('91.8', '(53.9)') are amounts in statements printed in millions; they
+    count only in the right part of the page where value columns are (note references sit further left)."""
+    return is_amt(tok["t"]) or (bool(SMALL_DEC.match(tok["t"])) and tok["x0"] > 0.55 * width)
+
+
 # ------------------------------------------------------------------ page sources
 def text_pages(path):
     import pypdfium2 as pdfium
@@ -303,11 +312,11 @@ def months_in(text):
         return 9
     if re.search(r"(العام|السنه)\s+(المالي|الماليه)|عن\s+السنه", t):
         return 12
-    if re.search(r"\b(three|thre[ce]|tbree)\s+months?|\b3\s*months?|quarter\s+ended", t):
+    if re.search(r"\b(three|thre[ce]|tbree)[\s-]+months?|\b3[\s-]*months?|quarter\s+ended", t):
         return 3
-    if re.search(r"\bsix\s+months?|\b6\s*months?|half[\s-]+year", t):
+    if re.search(r"\bsix[\s-]+months?|\b6[\s-]*months?|half[\s-]+year", t):
         return 6
-    if re.search(r"\b(nine|n[il1]n[ec])\s+months?|\b9\s*months?", t):
+    if re.search(r"\b(nine|n[il1]n[ec])[\s-]+months?|\b9[\s-]*months?", t):
         return 9
     if re.search(r"twelve\s+months|12\s*months|(financial\s+)?year\s+ended|year\s+ending|for\s+the\s+year|العام\s+المالي|السنة\s+المالية", t):
         return 12
@@ -324,6 +333,7 @@ def scale_currency(text):
     """Units of a statement page: 'in thousands of Egyptian pounds', '$ millions', 'USD '000', 'AED million', 'بالألف جنيه'.
     A bare scale word counts only next to a currency or after 'in'/'(' - body text such as 'nine months' never sets the scale."""
     t = ar_norm(text.lower())
+    t = re.sub(r"(?<=[a-z$'’\s(])[o0]{3}(?![a-z0-9])", "000", t)   # OCR: AED'OOO, USD O00 -> '000
     scale = 1
     unit_phrase = ""
     for sc, srx in SCALE_WORDS:
@@ -332,7 +342,7 @@ def scale_currency(text):
             scale, unit_phrase = sc, m.group(0)
             break
     if scale == 1:
-        m = re.search(r"(?:egp|le|l\.e|usd|\$)\s*000", t)
+        m = re.search(r"(?:egp|le|l\.e|usd|aed|sar|eur|gbp|\$)\s*000", t)
         if m:
             scale, unit_phrase = 1000, m.group(0)
     cur = None
@@ -355,7 +365,7 @@ def statement_type(page):
         return None, head
     if re.search(r"contents|page\s*\n?\s*\d", head[:200], re.I) and sum(1 for _, rx in TITLES if rx.search(head)) >= 2:
         return None, head
-    amounts = sum(1 for t in page["tokens"] if is_amt(t["t"]))
+    amounts = sum(1 for t in page["tokens"] if is_amt_at(t, page.get("w") or 600))
     if amounts < 6:
         return None, head
     hn = ar_norm(head)
@@ -372,7 +382,7 @@ def parse_page(page, kind, head, fye=12):
     toks = page["tokens"]
     W = page["w"]
     unit = W / 600.0  # tolerances scale with the page coordinate system (points or OCR pixels)
-    amts = [t for t in toks if is_amt(t["t"])]
+    amts = [t for t in toks if is_amt_at(t, W)]
     # columns = clusters of right edges of real amounts
     xs = sorted(t["x1"] for t in amts)
     clusters = []
@@ -473,6 +483,17 @@ def parse_page(page, kind, head, fye=12):
         c["months"] = months if kind != "balance" else None
         c["verified"] = bool(pe and (kind == "balance" or months))
         c["why"] = None if c["verified"] else ("no year/date in the column heading" if not pe else "period length not stated in heading or title")
+    # a group heading ('Nine-month period ended 30 September' over 2026 | 2025) may sit over the first column of its
+    # group only: the next column with no length of its own, a different year and the title's fallback length belongs
+    # to the same group
+    if kind != "balance":
+        for k in range(1, len(columns)):
+            c, left = columns[k], columns[k - 1]
+            if c.get("months_basis") != "column heading" and left.get("months_basis") == "column heading" and c.get("period_end") \
+                    and left.get("period_end") and c["period_end"][:4] != left["period_end"][:4] and c.get("months") != left.get("months"):
+                c["months"] = left["months"]
+                c["months_basis"] = "group heading over the previous column"
+                c["verified"] = bool(c["period_end"] and c["months"])
     # rows
     rows = []
     pending_label = []

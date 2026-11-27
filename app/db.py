@@ -492,6 +492,20 @@ CREATE TABLE IF NOT EXISTS research_item (
   UNIQUE (issuer_id, topic, field, period, source_url)
 );
 
+-- Review of each provider's daily price series for a listing. Bars are never deleted: a series that independent
+-- evidence contradicts is 'rejected' (or 'unresolved' while only one signal disagrees) and left out of charts.
+CREATE TABLE IF NOT EXISTS price_series_review (
+  listing_id INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  status TEXT NOT NULL,             -- ok | flagged | unresolved | rejected
+  reasons TEXT,                     -- JSON list of human-readable findings
+  evidence TEXT,                    -- JSON: overlap agreement, last trade time, currency, volumes, symbol verification
+  first_bar TEXT, last_bar TEXT, n_bars INTEGER,
+  decided_at TEXT NOT NULL,
+  run_id TEXT,
+  PRIMARY KEY (listing_id, provider)
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
   v TEXT

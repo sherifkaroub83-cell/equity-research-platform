@@ -7,7 +7,7 @@ import re
 
 from .textnorm import ar_norm
 
-EXTRACTOR_VERSION = 6   # 6: a wide period heading over a single column is that column's own heading; "December 2025" no longer read as 20 December; 5: units such as "$ millions" / "USD '000", decimal amounts below 100 kept (not taken for note numbers), tolerance follows printed precision, units inherited across a document; 4: OCR values need an identity or another document (pass agreement alone no longer accepted); 1: first discovery release; 2: period-length fixes; 3: identities, OCR ensemble, Arabic, CFO after tax, capex parts
+EXTRACTOR_VERSION = 9   # 9: hyphenated period lengths (Three-month), group headings spanning two columns; 8: OCR unit lines (AED'OOO), AED/SAR thousands, owners of the bank/group mapped; 7: small decimal amounts in value columns recognised (quarterly $-millions statements); 6: a wide period heading over a single column is that column's own heading; "December 2025" no longer read as 20 December; 5: units such as "$ millions" / "USD '000", decimal amounts below 100 kept (not taken for note numbers), tolerance follows printed precision, units inherited across a document; 4: OCR values need an identity or another document (pass agreement alone no longer accepted); 1: first discovery release; 2: period-length fixes; 3: identities, OCR ensemble, Arabic, CFO after tax, capex parts
 
 A = r"(إجمالي|اجمالي|مجموع|جملة)"
 MAP_SRC = {
@@ -20,7 +20,7 @@ MAP_SRC = {
         ("pbt", r"^(net\s+)?(profits?|income|earnings)\s+(\(loss\)\s+)?(for\s+the\s+(year|period)\s+)?before\s+(income\s+)?tax|^(صافي\s+)?(الربح|الأرباح|الارباح|ربح|أرباح)\s+(العام|الفترة|السنة)?\s*قبل\s+(الضرائب|ضريبة|الضريبة)"),
         ("tax", r"^(income\s+)?tax(es)?(\s+expense)?$|^income\s+tax|^current\s+(income\s+)?tax$|^(ضرائب|ضريبة)\s+الدخل"),
         ("netProfit", r"^(net\s+)?(profit|income|earnings)\s+(\(loss\)\s+)?for\s+the\s+(year|period)(?!.*after\s+.*(non[-\s]?controlling|minority))|^net\s+profit$|^صافي\s+(ربح|أرباح|ارباح|الربح)\s+(العام|الفترة|السنة)(?!.*الحقوق)"),
-        ("npOwners", r"^net\s+(profit|income)\s+.*after\s+.*(non[-\s]?controlling|minority)|^(owners|shareholders|equity\s+holders|holders)\s+of\s+the\s+(parent|company|holding)|^(the\s+)?(parent|company)'?s?\s+(shareholders|owners)|attributable\s+to\s+(the\s+)?(owners|shareholders|equity\s+holders)\s+of\s+the|^(مساهمي|مساهمى|ملاك|حملة\s+أسهم)\s+(الشركة|الشركه)|^حقوق\s+ملكية\s+الشركة\s+الأم|^نصيب\s+(مساهمي|ملاك)\s+الشركة"),
+        ("npOwners", r"^net\s+(profit|income)\s+.*after\s+.*(non[-\s]?controlling|minority)|^(owners|shareholders|equity\s+holders|holders)\s+of\s+the\s+(parent|company|holding|bank|group)|^(the\s+)?(parent|company)'?s?\s+(shareholders|owners)|attributable\s+to\s+(the\s+)?(owners|shareholders|equity\s+holders)\s+of\s+the|^(مساهمي|مساهمى|ملاك|حملة\s+أسهم)\s+(الشركة|الشركه)|^حقوق\s+ملكية\s+الشركة\s+الأم|^نصيب\s+(مساهمي|ملاك)\s+الشركة"),
         ("nci", r"^non[-\s]?controlling\s+(interests?|equities)|^minority|^(الحقوق|حقوق)\s+(غير\s+المسيطرة|الأقلية|الاقلية)|^نصيب\s+(الحقوق\s+غير\s+المسيطرة|الأقلية)"),
         ("eps", r"earnings\s+per\s+share|نصيب\s+السهم|ربحية\s+السهم"),
     ],
@@ -32,7 +32,7 @@ MAP_SRC = {
         ("currentLiab", r"^total\s+current\s+liabilities|^current\s+liabilities$|^" + A + r"\s+الالتزامات\s+المتداولة"),
         ("nonCurrentLiab", r"^total\s+non[-\s]?current\s+liabilities|^non[-\s]?current\s+liabilities$|^" + A + r"\s+الالتزامات\s+غير\s+المتداولة"),
         ("liabilities", r"^total\s+liabilities$|^" + A + r"\s+الالتزامات$"),
-        ("equityOwners", r"^(total\s+)?equity\s+attributable\s+to\s+(the\s+)?(company.?s\s+)?(owners|shareholders|equity\s+holders)|^equity\s+attributable\s+to\s+the\s+company.?s\s+owners|^net\s+controlling\s+equit|^total\s+equity\s+attributable|^حقوق\s+الملكية\s+(الخاصة\s+ب|العائدة\s+ل)(مساهمي|ملاك)"),
+        ("equityOwners", r"^(total\s+)?equity\s+attributable\s+to\s+(the\s+)?(company.?s\s+|bank.?s\s+|group.?s\s+)?(owners|shareholders|equity\s+holders)|^equity\s+attributable\s+to\s+the\s+company.?s\s+owners|^net\s+controlling\s+equit|^total\s+equity\s+attributable|^حقوق\s+الملكية\s+(الخاصة\s+ب|العائدة\s+ل)(مساهمي|ملاك)"),
         ("nciBS", r"^non[-\s]?controlling\s+(interests?|equities)$|^minority\s+interests?$|^(الحقوق|حقوق)\s+(غير\s+المسيطرة|الأقلية)$"),
         ("equity", r"^total\s+(shareholders.?\s+|owners.?\s+)?equity$|^total\s+equity\b(?!\s+and)|^" + A + r"\s+حقوق\s+(الملكية|المساهمين)$"),
         ("cash", r"^cash\s+(and|&)\s+(cash\s+equivalents|bank\s+balances|at\s+banks)|^cash\s+at\s+banks|^(النقدية|النقد)\s+(وما\s+في\s+حكمها|بالصندوق)"),

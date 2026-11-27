@@ -85,13 +85,14 @@ def classify(text, url):
     elif m2:
         year = 2000 + int(m2.group(2) or m2.group(4))
     q = None
-    m = re.search(r"\bq\s*([1-4])\b|\b([1-4])\s*q\b|(first|second|third|fourth)\s+quarter|الربع\s*(الأول|الثاني|الثالث|الرابع)", tl)
+    m = re.search(r"\bq\s*([1-4])\b|\b([1-4])\s*q\b|(first|second|third|fourth|1st|2nd|3rd|4th)\s+(?:quarter|qtr)|الربع\s*(الأول|الثاني|الثالث|الرابع)", tl)
     if m:
-        q = int(m.group(1) or m.group(2) or 0) or {"first": 1, "second": 2, "third": 3, "fourth": 4, "الأول": 1, "الثاني": 2, "الثالث": 3, "الرابع": 4}.get(m.group(3) or m.group(4))
+        q = int(m.group(1) or m.group(2) or 0) or {"first": 1, "second": 2, "third": 3, "fourth": 4, "1st": 1, "2nd": 2, "3rd": 3, "4th": 4,
+                                                   "الأول": 1, "الثاني": 2, "الثالث": 3, "الرابع": 4}.get(m.group(3) or m.group(4))
     elif m2:
         q = int(m2.group(1) or m2.group(3))
     months = None
-    if re.search(r"\b(fy|full\s*year|annual|year\s*ended|year\s*end|السنوية|السنة\s*المالية)\b", tl) and not re.search(r"half|nine|six|three|quarter|interim", tl):
+    if re.search(r"\b(fy|full\s*year|annual|year\s*ended|year\s*end|(?:for\s+)?the\s+year\s+(?:of\s+)?20\d\d|السنوية|السنة\s*المالية)\b", tl) and not re.search(r"half|nine|six|three|quarter|interim", tl):
         months = 12
     elif re.search(r"\b(9m|nine\s*months|9\s*months|تسعة\s*أشهر)\b", tl):
         months = 9
@@ -113,6 +114,27 @@ def classify(text, url):
             end = date(int(y_), MONTHS[mo[:3]], int(d_)).isoformat()
         except ValueError:
             end = None
+    if not end:
+        # '30-6-2023', '31/12/2025' (day-month-year)
+        mn = re.search(r"(?<!\d)([0-3]?\d)[\s/.-]+(0?[1-9]|1[0-2])[\s/.-]+(20\d\d)(?!\d)", tl)
+        if mn:
+            try:
+                from calendar import monthrange
+                y_, m_, d_ = int(mn.group(3)), int(mn.group(2)), int(mn.group(1))
+                # reporting periods end on a month end; '14-8-2025' in a file name is a publication date
+                end = date(y_, m_, d_).isoformat() if d_ == monthrange(y_, m_)[1] else None
+            except ValueError:
+                end = None
+    if not end:
+        # 'June 2025', '30 سبتمبر 2025' -> month end
+        AR_M = {"يناير": 1, "فبراير": 2, "مارس": 3, "ابريل": 4, "أبريل": 4, "مايو": 5, "يونيو": 6, "يوليو": 7, "اغسطس": 8, "أغسطس": 8, "سبتمبر": 9, "اكتوبر": 10, "أكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12}
+        mm = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(20\d\d)\b", tl)
+        ma = re.search(r"(" + "|".join(AR_M) + r")\s+(20\d\d)", t)
+        if mm or ma:
+            from calendar import monthrange
+            mo_, y_ = (MONTHS[mm.group(1)[:3]], int(mm.group(2))) if mm else (AR_M[ma.group(1)], int(ma.group(2)))
+            end = date(y_, mo_, monthrange(y_, mo_)[1]).isoformat()
+    c["date_explicit"] = bool(end)
     if year is None and q:
         # last resort: a quarterly file in an upload folder /YYYY/MM/ belongs to the latest quarter ended before the upload
         um = re.search(r"/(20\d\d)/(0[1-9]|1[0-2])/", url)
@@ -172,6 +194,10 @@ class Crawl:
         ct = r.headers.get("content-type", "")
         if "html" not in ct and not r.text.lstrip()[:200].lower().startswith(("<!doctype", "<html")):
             return None, f"not HTML ({ct})"
+        head = r.text[:3000]
+        if re.search(r"_Incapsula_Resource|cf-browser-verification|challenge-platform|Just a moment\.\.\.|captcha|Attention Required", head, re.I) and len(r.text) < 20000:
+            self.blocked = getattr(self, "blocked", []) + [url]
+            return None, "the site answers with a bot-protection challenge (not bypassed)"
         return r, None
 
     def links(self, base, h):
@@ -271,9 +297,35 @@ def seeds_for(iid, website):
         site = website if website.startswith("http") else f"https://{website}"
         seeds.append((site, "website"))
         h = _host(site)
+        if not h.startswith("www.") and h.count(".") == 1:
+            seeds.append((site.replace("://" + h, "://www." + h, 1), "website"))   # bare domains often fail TLS while www. works
         for sub in ("ir", "investors", "investor"):
             seeds.append((f"https://{sub}.{_base_domain(h)}/", "ir-subdomain"))
     return seeds
+
+
+def apply_fiscal_year(docs, fye):
+    """Annual vs interim for issuers whose year does not end in December (e.g. July-June).
+    An explicit statement date at the fiscal year end is the annual; any other explicit date is the interim period from
+    the fiscal year start; a bare 'FY 2025' / 'annual 2025' means the year ending in that calendar year."""
+    from calendar import monthrange
+    if not fye or fye == 12:
+        return docs
+    for d in docs:
+        pe = d.get("period_end")
+        if not pe or d.get("kind") not in ("statements", "annual-report", "earnings-release"):
+            continue
+        y, m = int(pe[:4]), int(pe[5:7])
+        if d.get("date_explicit"):
+            months = 12 if m == fye else (m - fye) % 12
+            pe = date(y, m, monthrange(y, m)[1]).isoformat()
+        elif d.get("months") == 12 or d.get("is_annual"):
+            months = 12
+            pe = date(y, fye, monthrange(y, fye)[1]).isoformat()
+        else:
+            continue
+        d.update({"period_end": pe, "months": months, "is_annual": months == 12, "fiscal_year_end_month": fye})
+    return docs
 
 
 def pick(docs, today=None):

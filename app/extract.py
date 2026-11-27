@@ -28,6 +28,7 @@ class Run:
         self.changes = []
         self.notes = []
         self.outcome = {}
+        self.range = None
         con = db.conn()
         with db.write_lock():
             con.execute("INSERT INTO extraction_run(id,issuer_id,scope,status,started_at) VALUES(?,?,?,?,?)", (self.id, issuer_id, scope, "running", now_iso()))
@@ -122,6 +123,7 @@ LEGAL = {"s", "a", "e", "sae", "co", "company", "the", "for", "and", "of", "plc"
 
 def norm_name(s):
     s = (s or "").lower().replace("&", " and ")
+    s = re.sub(r"\b((?:[a-z]\.){2,}[a-z]?\.?)", lambda m: m.group(1).replace(".", ""), s)   # 'p.j.s.c.' -> 'pjsc', 's.a.e.' -> 'sae'
     s = re.sub(r"[^a-z0-9 ]+", " ", s)
     toks = []
     for t in s.split():
@@ -167,11 +169,13 @@ def set_symbol(listing_id, provider, sym, resolution=None):
 def _verify_provider_symbol(sa, lst, ticker):
     """Does the provider page for `ticker` describe THIS listing? Returns (ok, evidence dict, reason)."""
     probe = dict(lst, ticker=ticker)
+    prof_isin = None
     try:
         prof = sa.profile(probe)
-        if prof.get("isin"):
-            ok = prof["isin"].upper() == (lst.get("isin") or "").upper()
-            return ok, {"method": "ISIN printed on the provider's company page", "isin": prof["isin"], "url": prof["url"]}, None if ok else f"provider ISIN {prof['isin']} is not {lst.get('isin')}"
+        prof_isin = prof.get("isin")
+        if prof_isin and lst.get("isin"):
+            ok = prof_isin.upper() == lst["isin"].upper()
+            return ok, {"method": "ISIN printed on the provider's company page", "isin": prof_isin, "url": prof["url"]}, None if ok else f"provider ISIN {prof_isin} is not {lst.get('isin')}"
     except FetchError as e:
         if getattr(e, "status", None) != 404 and "HTTP 404" not in str(e):
             return False, {}, f"{ticker}: {e}"
@@ -185,6 +189,8 @@ def _verify_provider_symbol(sa, lst, ticker):
     same_cur = not lst.get("currency") or o.get("currency") == lst["currency"]
     ev = {"method": "full name, exchange and trading currency match the provider's quote page (the provider shows no ISIN)",
           "name": o.get("name_full"), "exchange": o.get("exchange_code"), "currency": o.get("currency"), "url": o["url"]}
+    if prof_isin and not lst.get("isin"):
+        ev["provider_isin"] = prof_isin       # the roster has no ISIN; recorded once name, exchange and currency match
     if same_name and same_ex and same_cur:
         return True, ev, None
     return False, ev, f"{ticker}: provider page is {o.get('name_full')} on {o.get('exchange_code')} in {o.get('currency')}"
@@ -288,6 +294,12 @@ def stage_resolve(run, iss, lst):
         ok, ev, why = _verify_provider_symbol(sa, lst, lst["ticker"])
         if ok:
             set_symbol(lst["id"], "stockanalysis", lst["ticker"], dict(ev, at=now_iso()))
+            if ev.get("provider_isin") and not lst.get("isin"):
+                with db.write_lock():
+                    con.execute("UPDATE listing SET isin=? WHERE id=? AND isin IS NULL", (ev["provider_isin"], lst["id"]))
+                    con.commit()
+                run.change("identity", "ISIN", "added", None, ev["provider_isin"], f"provider company page; name, exchange and currency matched ({ev['url']})")
+                notes.append(f"ISIN {ev['provider_isin']} recorded from the provider (roster has none; name, exchange and currency matched)")
             notes.append(f"provider symbol {lst['exchange_code'].split('-', 1)[1]}:{lst['ticker']} checked - {ev['method']}")
         elif why:
             notes.append(f"provider symbol not confirmed: {why}")
@@ -406,26 +418,100 @@ def _store_bars(lst_id, provider, bars, sid):
     return added
 
 
-def _history_problem(lst, bars, provider):
-    """Why a provider's daily series must not be stored for this listing (None if it is fine):
-    a forward-filled flat line, or a close that disagrees with the listing's accepted quote on the same trade date."""
+def review_series(lst, provider, bars, meta=None, run_id=None):
+    """Weigh the evidence about one provider's daily series for this listing and record the decision.
+
+    A flat stretch alone is NOT evidence of bad data (thin stocks do not trade every day). Signals:
+      identity   - is the provider symbol verified for this listing (ISIN / name+exchange+currency)?
+      timestamps - the provider's own last-trade time vs the market's latest session
+      currency   - provider currency vs the listing's trading currency
+      activity   - volumes on the flat stretch (zero / missing volume = no recorded trades)
+      corporate actions - split factors are applied before comparing
+      independent observations - agreement with another stored provider on overlapping dates and with the accepted quote
+    Decision: 'rejected' needs an independent contradiction plus at least one corroborating signal; a contradiction alone
+    is 'unresolved'; flat / stale without contradiction is 'flagged'. Rejected and unresolved series stay stored but are
+    left out of charts. Returns (status, reasons, evidence)."""
+    from .analytics import split_factor
+    meta = meta or {}
+    reasons, ev = [], {}
     if not bars:
-        return None
-    tail = [b["c"] for b in bars[-15:]]
-    if len(tail) >= 15 and max(tail) == min(tail):
-        flat_from = next((b["d"] for b in reversed(bars) if b["c"] != tail[-1]), bars[0]["d"])
-        why = f"series is flat at {tail[-1]:,.2f} since {flat_from} (forward-filled, not live trading)"
+        return "ok", [], {}
+    res = json.loads(lst.get("resolution") or "{}")
+    ev["symbol_verified"] = bool(res.get(provider)) or (provider == "stockanalysis" and "stockanalysis" in json.loads(lst.get("symbols") or "{}"))
+    corroborating = []
+    if not ev["symbol_verified"]:
+        corroborating.append("the provider symbol is derived from the ticker, not verified against the ISIN")
+    # currency
+    if meta.get("currency") and lst.get("currency") and meta["currency"] != lst["currency"]:
+        corroborating.append(f"provider currency {meta['currency']} differs from the listing's {lst['currency']}")
+    ev["currency"] = meta.get("currency")
+    # timestamps
+    latest = market_latest_date(lst["exchange_code"].split("-")[0]) or date.today().isoformat()
+    if meta.get("last_trade"):
+        ev["provider_last_trade"] = meta["last_trade"]
+        if meta["last_trade"][:10] < (date.fromisoformat(latest[:10]) - timedelta(days=10)).isoformat():
+            corroborating.append(f"the provider's own last-trade time is {meta['last_trade'][:10]} while the market traded on {latest[:10]}")
+    # trading activity on a flat stretch
+    tail = bars[-30:]
+    flat = len(tail) >= 15 and max(b["c"] for b in tail) == min(b["c"] for b in tail)
+    if flat:
+        flat_from = next((b["d"] for b in reversed(bars) if b["c"] != tail[-1]["c"]), bars[0]["d"])
+        zero_vol = sum(1 for b in tail if not b.get("v"))
+        traded = [b for b in bars if b["d"] < flat_from and b.get("v")]
+        ev.update({"flat_since": flat_from, "flat_close": tail[-1]["c"], "flat_zero_volume_days": zero_vol, "flat_days": len(tail),
+                   "last_bar_with_volume": traded[-1]["d"] if traded else None})
+        if zero_vol >= len(tail) * 0.8:
+            corroborating.append(f"closes flat at {tail[-1]['c']:,.2f} since {flat_from} with no recorded volume (carried forward, not traded)"
+                                 + (f"; the last bar with recorded volume is {traded[-1]['d']}" if traded else ""))
+        else:
+            reasons.append(f"closes flat at {tail[-1]['c']:,.2f} since {flat_from} but volume was recorded - kept (a flat price alone is not an error)")
+    # independent observations: other providers' closes on the same dates (split-adjusted) and the accepted quote
+    splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
+    mine = {b["d"]: b["c"] for b in bars[-400:]}
+    other = db.rows("""SELECT pb.d, pb.close, pb.provider FROM price_bar pb LEFT JOIN price_series_review r ON r.listing_id=pb.listing_id AND r.provider=pb.provider
+                       WHERE pb.listing_id=? AND pb.provider<>? AND COALESCE(r.status,'ok') IN ('ok','flagged') AND pb.d IN (%s)""" % ",".join("?" * len(mine)),
+                    (lst["id"], provider, *mine.keys())) if mine else []
+    contradiction = None
+    if other:
+        ratios = sorted(mine[o["d"]] / split_factor(splits, o["d"]) / o["close"] for o in other if o["close"])
+        agree = sum(1 for x in ratios if abs(x - 1) <= 0.02)
+        ev.update({"overlap_days": len(ratios), "overlap_agree_2pct": agree, "overlap_median_ratio": round(ratios[len(ratios) // 2], 4), "compared_with": other[0]["provider"]})
+        if len(ratios) >= 10 and agree / len(ratios) < 0.2 and abs(ratios[len(ratios) // 2] - 1) > 0.15:
+            contradiction = (f"only {agree} of {len(ratios)} overlapping closes agree with {other[0]['provider']} within 2% "
+                             f"(median ratio {ratios[len(ratios) // 2]:.2f} after splits)")
+    q = db.row("SELECT trade_date, price, provider FROM quote WHERE listing_id=? AND accepted=1 AND provider<>? ORDER BY obs_time DESC LIMIT 1", (lst["id"], provider))
+    if q and q["trade_date"] in mine and q["price"]:
+        r_ = mine[q["trade_date"]] / split_factor(splits, q["trade_date"]) / q["price"]
+        ev["vs_accepted_quote"] = {"date": q["trade_date"], "provider": q["provider"], "quote": q["price"], "close": mine[q["trade_date"]], "ratio": round(r_, 4)}
+        if abs(r_ - 1) > 0.15 and not contradiction:
+            contradiction = f"close {mine[q['trade_date']]:,.2f} on {q['trade_date']} vs the accepted {q['provider']} quote {q['price']:,.2f} ({r_ - 1:+.0%})"
+    if contradiction and corroborating:
+        status = "rejected"
+        reasons = [contradiction] + corroborating + reasons
+    elif contradiction:
+        status = "unresolved"
+        reasons = [contradiction, "no second signal confirms it - excluded from charts until resolved"] + reasons
+    elif flat:
+        # the data itself looks odd but nothing independent contradicts it: charted, with the note
+        status = "flagged"
+        reasons = [r for r in corroborating if "flat" in r] + reasons
     else:
-        why = None
-    q = db.row("""SELECT trade_date, price, provider FROM quote WHERE listing_id=? AND accepted=1 AND provider<>? ORDER BY obs_time DESC LIMIT 1""", (lst["id"], provider))
-    if q and q["trade_date"]:
-        b = next((b for b in bars if b["d"] == q["trade_date"]), None)
-        if b and q["price"] and abs(b["c"] / q["price"] - 1) > 0.15:
-            from .analytics import split_factor
-            splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
-            if abs(b["c"] / split_factor(splits, b["d"]) / q["price"] - 1) > 0.15:
-                return (why + "; " if why else "") + f"close {b['c']:,.2f} on {b['d']} vs the accepted {q['provider']} quote {q['price']:,.2f} ({b['c'] / q['price'] - 1:+.0%}) - not this listing's price series"
-    return why if why and q else None
+        # identity / timestamp findings without a contradiction are kept as evidence only
+        status = "ok"
+        reasons = []
+    con = db.conn()
+    with db.write_lock():
+        con.execute("""INSERT INTO price_series_review(listing_id,provider,status,reasons,evidence,first_bar,last_bar,n_bars,decided_at,run_id) VALUES(?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(listing_id,provider) DO UPDATE SET status=excluded.status, reasons=excluded.reasons, evidence=excluded.evidence,
+                       first_bar=excluded.first_bar, last_bar=excluded.last_bar, n_bars=excluded.n_bars, decided_at=excluded.decided_at, run_id=excluded.run_id""",
+                    (lst["id"], provider, status, json.dumps(reasons), json.dumps(ev), bars[0]["d"], bars[-1]["d"], len(bars), now_iso(), run_id))
+        con.commit()
+    return status, reasons, ev
+
+
+def excluded_providers(listing_id):
+    """Providers whose series for this listing is rejected or unresolved (stored, shown with reasons, not charted)."""
+    return {r["provider"]: r for r in db.rows("SELECT provider, status, reasons, decided_at FROM price_series_review WHERE listing_id=? AND status IN ('rejected','unresolved')", (listing_id,))}
 
 
 def stage_history(run, iss, lst):
@@ -438,6 +524,7 @@ def stage_history(run, iss, lst):
             continue
         run.begin(seq)
         try:
+            meta = {}
             if p.id == "yahoo":
                 sym = p.symbol_for(lst)
                 if not sym:
@@ -445,22 +532,16 @@ def stage_history(run, iss, lst):
                     continue
                 d = p.chart(sym, rng="10y")
                 bars = d["bars"]
-                bad = _history_problem(lst, bars, p.id)
-                if bad:
-                    con = db.conn()
-                    with db.write_lock():
-                        gone = con.execute("DELETE FROM price_bar WHERE listing_id=? AND provider=?", (lst["id"], p.id)).rowcount
-                        con.commit()
-                    if gone:
-                        run.change("price", f"{p.id} daily bars", "rejected", gone, None, f"{sym}: {bad}")
-                    run.end(seq, "rejected", f"{sym}: {bad}. Series not stored" + (f"; {gone} bars stored earlier from this provider removed" if gone else ""), url=d["url"])
-                    continue
-                latest = market_latest_date(market) or date.today().isoformat()
-                stale_note = ""
-                if bars and bars[-1]["d"] < (date.fromisoformat(latest[:10]) - timedelta(days=10)).isoformat():
-                    stale_note = f" Series ends {bars[-1]['d']} (provider stopped updating); older bars kept as history."
-                sid = src(p.id, "history", d["url"], f"{p.name} daily history {sym}", d["raw"], d["hash"])
-                added = _store_bars(lst["id"], p.id, bars, sid)
+                meta = {"currency": d.get("currency"), "last_trade": d.get("obs_time")}
+                label = f"{p.name} daily history {sym}"
+            else:
+                d = p.history(lst)
+                bars = d["bars"]
+                sym = lst.get("ticker")
+                label = f"{p.name} daily history"
+            sid = src(p.id, "history", d["url"], label, d["raw"], d["hash"])
+            added = _store_bars(lst["id"], p.id, bars, sid)   # bars are always kept, whatever the review decides
+            if p.id == "yahoo":
                 con = db.conn()
                 with db.write_lock():
                     for dv in d["dividends"]:
@@ -468,23 +549,25 @@ def stage_history(run, iss, lst):
                     for sp in d["splits"]:
                         con.execute("INSERT OR IGNORE INTO corporate_action(listing_id,d,kind,value,detail,provider,source_id) VALUES(?,?,?,?,?,?,?)", (lst["id"], sp["d"], "split", sp["value"], f"Split {sp['ratio']}", p.id, sid))
                     con.commit()
-            else:
-                d = p.history(lst)
-                bars = d["bars"]
-                stale_note = ""
-                sid = src(p.id, "history", d["url"], f"{p.name} daily history", d["raw"], d["hash"])
-                added = _store_bars(lst["id"], p.id, bars, sid)
+            status, reasons, ev = review_series(lst, p.id, bars, meta, run.id)
             total_added += added
+            span = f"{bars[0]['d']} → {bars[-1]['d']}" if bars else "no bars"
+            base = f"{len(bars)} daily bars ({span}); {added} new, {len(bars) - added} already stored."
+            if status in ("rejected", "unresolved"):
+                run.change("price", f"{p.id} daily series", "rejected" if status == "rejected" else "conflict", None, len(bars), "; ".join(reasons)[:300])
+                run.end(seq, "rejected", f"{base} Series {status} - kept with its evidence, not charted: " + "; ".join(reasons), url=d["url"])
+                continue
             any_ok = True
-            rng = f"{bars[0]['d']} → {bars[-1]['d']}" if bars else "no bars"
-            run.end(seq, "ok" if added else "unchanged", f"{len(bars)} daily bars ({rng}); {added} new, {len(bars) - added} already stored.{stale_note}", {"added": added, "unchanged": len(bars) - added}, url=d["url"])
+            run.end(seq, "ok" if added else "unchanged", base + (" Note: " + "; ".join(reasons) if reasons else ""), {"added": added, "unchanged": len(bars) - added}, url=d["url"])
             if added:
                 run.change("price", f"{p.id} daily bars", "added", None, added, d["url"])
         except Exception as e:
             run.end(seq, "failed", str(e)[:300])
     # cross-check providers on overlapping dates
     r = db.rows("""SELECT a.d, a.close ca, b.close cb, a.provider pa, b.provider pb FROM price_bar a JOIN price_bar b ON a.listing_id=b.listing_id AND a.d=b.d AND a.provider<b.provider
-                   WHERE a.listing_id=? AND a.d >= date('now','-400 day')""", (lst["id"],))
+                   WHERE a.listing_id=? AND a.d >= date('now','-400 day')
+                   AND NOT EXISTS (SELECT 1 FROM price_series_review v WHERE v.listing_id=a.listing_id AND v.provider IN (a.provider, b.provider)
+                                   AND v.status IN ('rejected','unresolved'))""", (lst["id"],))
     from .analytics import split_factor
     splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
     adj_n = 0
@@ -716,8 +799,10 @@ def stage_profile(run, iss, lst):
         upd.pop("reporting_currency")
     if stmt_cur and cur.get("reporting_currency") != stmt_cur and not upd.get("reporting_currency"):
         upd["reporting_currency"] = stmt_cur
-    if prof.get("fiscal_year") and prof["fiscal_year"].endswith("December") and cur.get("fye_month") != 12:
-        upd["fye_month"] = 12
+    MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+    fy_end = (prof.get("fiscal_year") or "").split("-")[-1].strip().lower()
+    if fy_end in MONTHS_EN and cur.get("fye_month") != MONTHS_EN.index(fy_end) + 1:
+        upd["fye_month"] = MONTHS_EN.index(fy_end) + 1   # 'July - June' -> 6: drives annual vs interim periods
     con = db.conn()
     with db.write_lock():
         for k, v in upd.items():
@@ -771,6 +856,44 @@ def _upsert_person(con, iid, person, role, since, bio, bio_url, sid, url, label,
         run.change("leadership", f"{person} - {role}", "added", None, None, url)
 
 
+def store_governance(run, iss, seq):
+    """Run governance discovery and store what it found with evidence and dates. Returns (message, people, holders)."""
+    from . import governance
+    iss = db.row("SELECT * FROM issuer WHERE id=?", (iss["id"],))   # the profile step may have just saved the website
+    res = governance.discover(iss, lambda m: run.detail(seq, m))
+    con = db.conn()
+    people = holders = 0
+    t = now_iso()
+    with db.write_lock():
+        for p in res.get("people", []):
+            sid = db.add_source("issuer-website" if "issuer page" in p["evidence_kind"] else "annual-report" if "annual report" in p["evidence_kind"] else "press",
+                                "leadership", p["url"], f"{p['evidence_kind']}: {p['line'][:120]}", con=con)
+            _upsert_person(con, iss["id"], p["person"], p["role"], p.get("since"), None, None, sid, p["url"],
+                           p["evidence_kind"] + (f"; dated by {p['since_evidence']}" if p.get("since_evidence") else ""), p.get("evidence_date"), run,
+                           current=p.get("current", 1))
+            people += 1
+        for h in res.get("holders", []):
+            sid = db.add_source("issuer-website" if res.get("holders_source") == "issuer page" else "annual-report", "ownership", h["url"], f"Shareholder structure: {h['line']}", con=con)
+            cur = con.execute("SELECT id FROM ownership WHERE issuer_id=? AND holder=? AND COALESCE(as_of,'')=COALESCE(?,'')", (iss["id"], h["holder"], res.get("holders_as_of"))).fetchone()
+            if cur:
+                con.execute("UPDATE ownership SET last_confirmed=?, pct=? WHERE id=?", (t, h["pct"], cur[0]))
+                run.change("ownership", h["holder"], "unchanged", None, h["pct"], h["url"])
+            else:
+                con.execute("""INSERT INTO ownership(issuer_id,holder,holder_type,pct,as_of,is_controlling,note,source_id,source_url,first_seen,last_confirmed) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                            (iss["id"], h["holder"], h.get("type"), h["pct"], res.get("holders_as_of"), 1 if h["pct"] >= 50 else 0,
+                             f"{res.get('holders_source')}{' page ' + str(h['page']) if h.get('page') else ''}: {h['line']}", sid, h["url"], t, t))
+                run.change("ownership", h["holder"], "added", None, h["pct"], h["url"])
+            holders += 1
+        con.commit()
+    where = f"{len(res.get('pages_searched', []))} issuer pages" + (", the latest annual report" if res.get("annual_report") else "") + (f", press search '{res.get('press_term')}'" if res.get("press_term") else "")
+    reused = " (search from " + res["at"][:10] + " reused)" if res.get("reused") else ""
+    msg = (f"Leadership: {people} people with role and evidence" if people else "Leadership: No usable source found in this search") +           (f"; ownership: {holders} holders" + (f" as of {res['holders_as_of']}" if res.get("holders_as_of") else " (no effective date printed)") if holders else "; ownership: No usable source found in this search") +           f". Searched {where}{reused}."
+    fresh(iss["id"], "leadership", bool(people) or bool(db.scalar("SELECT COUNT(*) FROM person_role WHERE issuer_id=?", (iss["id"],))), bool(people),
+          "checked" if people else "checked, no usable source found", None)
+    fresh(iss["id"], "ownership", bool(holders), bool(holders), "checked" if holders else "checked, no usable source found", None)
+    return msg, people, holders
+
+
 def stage_leadership(run, iss):
     seq = run.seq("leadership")
     if seq is None:
@@ -779,9 +902,10 @@ def stage_leadership(run, iss):
     reg = providers.issuer_pages.registry().get(iss["id"])
     p = providers.get("issuer-pages")
     if not reg:
+        # no hand-registered page: discover governance pages, the annual report and dated appointment announcements
+        msg, found_people, found_holders = store_governance(run, iss, seq)
         n = db.scalar("SELECT COUNT(*) FROM person_role WHERE issuer_id=?", (iss["id"],))
-        run.end(seq, "skipped", f"No official leadership page registered for this issuer (config/issuer-pages.json). {n} people known from data providers.")
-        fresh(iss["id"], "leadership", bool(n), False, "checked, no official leadership page" if not n else "checked", None)
+        run.end(seq, "ok" if found_people or found_holders else "unchanged" if n else "failed", msg)
         return
     ok = 0
     fails = []
@@ -830,7 +954,11 @@ def stage_leadership(run, iss):
         except Exception as e:
             fails.append(f"{h['holder']}: {e}")
     st = "ok" if ok and not fails else ("failed" if not ok else "ok")
-    run.end(seq, st, f"{ok} official biographies verified" + (f"; {holders_ok} ownership statements verified" if reg.get("holders") else "") + (f"; problems: {'; '.join(fails)}" if fails else ""))
+    gmsg = ""
+    if not reg.get("holders"):
+        gmsg, _, _ = store_governance(run, iss, seq)   # registered biographies cover people; discovery adds ownership
+        gmsg = " " + gmsg
+    run.end(seq, st, f"{ok} official biographies verified" + (f"; {holders_ok} ownership statements verified" if reg.get("holders") else "") + (f"; problems: {'; '.join(fails)}" if fails else "") + gmsg)
     fresh(iss["id"], "company", ok > 0, any(c[2] in ("added", "changed") for c in run.changes if c[0] in ("leadership", "ownership")), "checked")
 
 
@@ -922,8 +1050,14 @@ def summarize(run, iss):
 
 
 # ----------------------------------------------------------------------------- entry point
-def plan_for(iss, lst):
+def scope_label(rng):
+    return f"reports {rng[0]}-{rng[1]}" if rng else "latest reports"
+
+
+def plan_for(iss, lst, rng=None):
+    """rng: None = latest annual + interim statements; (from_year, to_year) = every annual and interim period in that range."""
     market = iss["market"]
+    from . import registered
     plan = [("resolve", "exchange-roster", "Resolve issuer, listing, ticker and currency", None)]
     for p in providers.for_capability("quote", market):
         plan.append(("quote", p.id, f"Latest quote · {p.name}", p.homepage))
@@ -934,7 +1068,15 @@ def plan_for(iss, lst):
         plan.append(("figures", "sec", "Extract figures · SEC XBRL company facts", "https://data.sec.gov/api/xbrl/companyfacts/"))
     else:
         info = providers.get("disclosures").source_for(iss["id"], lst["exchange_code"] if lst else "")
-        if info:
+        reg_eg = market == "EG" and registered.registration(iss["id"])
+        what = "every annual and interim period " + f"{rng[0]}-{rng[1]}" if rng else "latest annual and interim statements"
+        if reg_eg:
+            # registered investor-relations page, read in Python with the registration's own rules (no PowerShell engine)
+            plan.append(("profile", "stockanalysis", "Company profile & website · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
+            plan.append(("discover", "registered", f"Read registered investor-relations page · {info['kind']}", info.get("url")))
+            plan.append(("filings", "discovery", f"Locate {what} · registered document sets, consolidated preferred", None))
+            plan.append(("figures", "discovery", f"Extract statements ({scope_label(rng)}) · unchanged documents skipped, OCR reused, column periods and totals verified", None))
+        elif info:
             plan.append(("filings", "disclosures", f"Find disclosures · {info['kind']}", info.get("url")))
             plan.append(("figures", "disclosures", "Read registered source · older disclosure engine (locates documents)", info.get("url")))
             plan.append(("figures", "statements", "Extract statements · current extractor: text layer, OCR where scanned, column periods and statement totals verified", info.get("url")))
@@ -942,21 +1084,21 @@ def plan_for(iss, lst):
             # no configured source: profile first (it supplies the ISIN-verified website), then discovery
             plan.append(("profile", "stockanalysis", "Company profile & website · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
             plan.append(("discover", "discovery", "Discover reporting source · saved source first, else the issuer website and investor pages (Arabic/English)", None))
-            plan.append(("filings", "discovery", "Locate latest annual and interim statements · consolidated vs standalone, audited vs reviewed", None))
-            plan.append(("figures", "discovery", "Extract statements · text layer, OCR only where scanned, column headings verified", None))
+            plan.append(("filings", "discovery", f"Locate {what} · consolidated vs standalone, audited vs reviewed", None))
+            plan.append(("figures", "discovery", f"Extract statements ({scope_label(rng)}) · text layer, OCR only where scanned, column headings verified", None))
         else:
             plan.append(("figures", None, "Financial statements · no repeatable disclosure source registered for this issuer", None))
     plan.append(("validate", None, "Validate · statement relationships, period, scale, currency, basis, restatements", None))
     if not any(x[0] == "profile" for x in plan):
         plan.append(("profile", "stockanalysis", "Company profile & executives · S&P Global Market Intelligence (via stockanalysis.com)", "https://stockanalysis.com"))
-    plan.append(("leadership", "issuer-pages", "Leadership biographies & ownership · issuer's own pages", None))
+    plan.append(("leadership", "issuer-pages", "Leadership & ownership · issuer governance pages, annual report, dated appointment announcements", None))
     if market == "EG":
         plan.append(("research", "research", "Research trusted sources · data-provider financials & statistics, Arabic/English financial press (articles opened, sentences kept)", None))
     plan.append(("save", None, "Save & summarise changes", None))
     return plan
 
 
-def start_company_run(issuer_id):
+def start_company_run(issuer_id, rng=None):
     with _active_lock:
         rid = _active.get(issuer_id)
         if rid:
@@ -967,7 +1109,8 @@ def start_company_run(issuer_id):
         if not iss:
             raise KeyError(issuer_id)
         lst = primary_listing(issuer_id)
-        run = Run(issuer_id, "company", plan_for(iss, lst))
+        run = Run(issuer_id, "company" if not rng else f"company:{rng[0]}-{rng[1]}", plan_for(iss, lst, rng))
+        run.range = rng
         _active[issuer_id] = run.id
     t = threading.Thread(target=_execute, args=(run, issuer_id), daemon=True, name=f"run-{run.id}")
     t.start()
@@ -1012,7 +1155,7 @@ def _execute(run, issuer_id):
             profiled = True
             from . import autoextract
             iss2 = db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,))
-            run.outcome["discovery"] = autoextract.run_discovery(run, iss2, lst, run.seq("discover"), run.seq("filings"), run.seq("figures"))
+            run.outcome["discovery"] = autoextract.run_discovery(run, iss2, lst, run.seq("discover"), run.seq("filings"), run.seq("figures"), getattr(run, "range", None))
         else:
             s = run.seq("figures")
             run.begin(s)

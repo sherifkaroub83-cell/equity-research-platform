@@ -33,12 +33,13 @@ def _dur(kind, months):
     return "FY" if months == 12 else "Q" if months == 3 else "YTD"
 
 
-def upsert_filings(iid, docs, run_id):
-    """Record located statement documents (last three years) as filings; returns (new, total)."""
+def upsert_filings(iid, docs, run_id, since=None):
+    """Record located statement documents (last three years, or from `since` for a historical range); returns (new, total)."""
     con = db.conn()
     t = now_iso()
     new = 0
-    keep = [d for d in docs if d.get("period_end") and d["kind"] in ("statements", "annual-report", "earnings-release") and d["period_end"] >= f"{int(t[:4]) - 3}-01-01"]
+    since = since or f"{int(t[:4]) - 3}-01-01"
+    keep = [d for d in docs if d.get("period_end") and d["kind"] in ("statements", "annual-report", "earnings-release") and d["period_end"] >= since]
     kept = {d["url"] for d in keep}
     with db.write_lock():
         # a stored discovery row whose document no longer classifies as a dated statement (e.g. a future period
@@ -331,7 +332,10 @@ def _upsert_fact(con, run, iss, filing, d, key, val, kind, c, st, r, ref, method
                 return 0, 0, 0
             reason = "; ".join(st.get("notes", [])) or ("re-read with verified column periods; the new value is confirmed by a balancing statement identity" if "confirmed by a balancing" in (method or "") else "improved extraction read a different value from the same document")
             record_correction(con, run, iid, filing["id"], m, pe, dur, cur["value"], val, "corrected", f"extractor v{EXTRACTOR_VERSION}: {reason}")
-            con.execute("UPDATE fin_fact SET value=?, last_confirmed=?, table_ref=?, method=?, value_kind=?, extractor_version=? WHERE id=?",
+            # the verified replacement resolves an earlier dispute about this cell (the correction log keeps the history)
+            con.execute("""UPDATE fin_fact SET value=?, last_confirmed=?, table_ref=?, method=?, value_kind=?, extractor_version=?,
+                           review_status=CASE WHEN review_status='disputed' THEN NULL ELSE review_status END,
+                           review_note=CASE WHEN review_status='disputed' THEN NULL ELSE review_note END WHERE id=?""",
                         (val, t, ref, method, value_kind, EXTRACTOR_VERSION, cur["id"]))
             return 0, 0, 1
         con.execute("UPDATE fin_fact SET last_confirmed=?, table_ref=?, method=?, value_kind=?, extractor_version=?, review_status=CASE WHEN review_status='disputed' THEN NULL ELSE review_status END WHERE id=?",
@@ -483,15 +487,30 @@ def extract_docs(run, iss, annual, interim, seq_figures, out):
     return st, detail, (total_added, total_corrected, total_unchanged)
 
 
-def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures):
-    """Returns outcome dict used by the run summary."""
+def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures, rng=None):
+    """Returns outcome dict used by the run summary. rng=(from_year, to_year) processes every period in that range."""
     from .extract import fresh
+    from . import registered
     iid = iss["id"]
     out = {"source": None, "located": 0, "extracted": [], "review": [], "notes": []}
     # ---------------------------------------------------------------- discover
     run.begin(seq_discover)
     website = db.scalar("SELECT website FROM issuer WHERE id=?", (iid,))
     saved = db.rows("SELECT * FROM reporting_source WHERE issuer_id=? AND status IN ('verified','user')", (iid,))
+    reg = registered.registration(iid) if iss["market"] == "EG" else None
+    if reg:
+        this_year = int(now_iso()[:4])
+        years = list(range(rng[1], rng[0] - 1, -1)) if rng else [this_year, this_year - 1]
+        listed, read, errors = registered.list_documents(iid, years, lambda m: run.detail(seq_discover, m))
+        if not listed:
+            run.end(seq_discover, "failed", "The registered investor-relations page listed no statement documents" + (f" ({'; '.join(errors)[:300]})" if errors else ""))
+            fresh(iid, "financials", False, False, "check failed", "; ".join(errors)[:300] or "no documents listed")
+            return out
+        docs = {d["url"]: d for d in listed}
+        out["source"] = "registered"
+        run.end(seq_discover, "ok", f"Read {len(read)} registered page(s) for {years[-1]}-{years[0]}; {len(docs)} statement documents listed"
+                + (f"; {len(errors)} page(s) unavailable" if errors else ""), url=read[0] if read else reg.get("page"))
+        return _after_discover(run, iss, iid, docs, None, seq_filings, seq_figures, out, rng)
     if not website and not saved:
         run.end(seq_discover, "failed", "No verified company website is known for this issuer and no URL has been supplied. Add the investor-relations or report URL in 'Reporting sources' on the company page.")
         fresh(iid, "financials", False, False, "no source", "no website")
@@ -533,9 +552,13 @@ def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures):
         out["source"] = "discovered"
     ir_pages = [p for p in (crawl.pages if crawl else []) if p["docs"]]
     if not docs:
-        run.end(seq_discover, "failed", f"Visited {len(crawl.pages) if crawl else 0} pages from {website}; no financial documents were linked. " + (log_lines[-1] if log_lines else ""))
+        blocked = getattr(crawl, "blocked", []) if crawl else []
+        why = (f" The issuer's site answers automated requests with a bot-protection challenge ({blocked[0]}); it is not bypassed - add a report URL in 'Reporting sources' or register the IR page."
+               if blocked else "")
+        run.end(seq_discover, "failed", f"Visited {len(crawl.pages) if crawl else 0} pages from {website}; no financial documents were linked.{why} " + (log_lines[-1] if log_lines and not blocked else ""))
         fresh(iid, "financials", False, False, "check failed", "no documents found")
         return out
+    discovery.apply_fiscal_year(list(docs.values()), db.scalar("SELECT fye_month FROM issuer WHERE id=?", (iid,)))
     stm = [d for d in docs.values() if d["kind"] == "statements"]
     best_page = max(ir_pages, key=lambda p: p["docs"])["url"] if ir_pages else None
     ext = [u for u, e in crawl.evidence.items()] if crawl else []
@@ -544,27 +567,121 @@ def run_discovery(run, iss, lst, seq_discover, seq_filings, seq_figures):
     run.change("source", best_page or website, "added" if out["source"] == "discovered" and not saved else "unchanged", None, len(docs), "documents listed")
 
     # ---------------------------------------------------------------- filings
+    return _after_discover(run, iss, iid, docs, crawl, seq_filings, seq_figures, out, rng)
+
+
+def _after_discover(run, iss, iid, docs, crawl, seq_filings, seq_figures, out, rng=None):
+    """Filings + figures for documents found by discovery or a registered page (shared)."""
+    from .extract import fresh
     run.begin(seq_filings)
     annual, interim = discovery.pick(list(docs.values()))
-    new, total = upsert_filings(iid, list(docs.values()), run.id)
+    since = f"{rng[0]}-01-01" if rng else None
+    new, total = upsert_filings(iid, list(docs.values()), run.id, since=since)
     out["located"] = total
     desc = []
-    for lab, lst_ in (("annual", annual), ("interim", interim)):
-        if lst_:
-            d = lst_[0]
-            desc.append(f"latest {lab}: {d['period_end']} ({d['months']} months) {d['kind'].replace('-', ' ')}" + {True: ", consolidated", False: ", standalone"}.get(d.get("consolidated"), "") + (", Arabic" if d["lang"] == "ar" else "") + (f", {d['audit']}" if d.get("audit") else ""))
-        else:
-            desc.append(f"no {lab} statements found")
-    run.end(seq_filings, "ok" if new else "unchanged", f"Located {total} financial documents of the last three years ({new} new); " + "; ".join(desc), {"added": new, "unchanged": total - new})
+    if rng:
+        periods = _range_queue(list(docs.values()), rng)
+        desc.append(f"{len(periods)} reporting periods in {rng[0]}-{rng[1]} queued: " + ", ".join(_plabel(d) for d in periods[:12]) + ("…" if len(periods) > 12 else ""))
+    else:
+        for lab, lst_ in (("annual", annual), ("interim", interim)):
+            if lst_:
+                d = lst_[0]
+                desc.append(f"latest {lab}: {d['period_end']} ({d['months']} months) {d['kind'].replace('-', ' ')}" + {True: ", consolidated", False: ", standalone"}.get(d.get("consolidated"), "") + (", Arabic" if d["lang"] == "ar" else "") + (f", {d['audit']}" if d.get("audit") else ""))
+            else:
+                desc.append(f"no {lab} statements found")
+    span = f"{rng[0]}-{rng[1]}" if rng else "the last three years"
+    run.end(seq_filings, "ok" if new else "unchanged", f"Located {total} financial documents of {span} ({new} new); " + "; ".join(desc), {"added": new, "unchanged": total - new})
     for f in db.rows("SELECT title, url, period_end FROM filing WHERE issuer_id=? AND first_seen>=? ORDER BY period_end DESC LIMIT 6", (iid, db.scalar("SELECT started_at FROM extraction_run WHERE id=?", (run.id,)))):
         run.change("filing", f["title"], "added", None, f["period_end"], f["url"])
 
     # ---------------------------------------------------------------- figures
-    st, detail, (total_added, total_corrected, total_unchanged) = extract_docs(run, iss, annual, interim, seq_figures, out)
-    used = {d["found_on"] for d in docs.values() if db.scalar("SELECT 1 FROM filing WHERE issuer_id=? AND url=? AND extract_status IN ('extracted','partial')", (iid, d["url"]))}
-    discovery.save_sources(iid, crawl, run.id, used)
+    if rng:
+        st, detail, (total_added, total_corrected, total_unchanged) = extract_range(run, iss, _range_queue(list(docs.values()), rng), seq_figures, out)
+    else:
+        st, detail, (total_added, total_corrected, total_unchanged) = extract_docs(run, iss, annual, interim, seq_figures, out)
+    if crawl is not None:
+        used = {d["found_on"] for d in docs.values() if db.scalar("SELECT 1 FROM filing WHERE issuer_id=? AND url=? AND extract_status IN ('extracted','partial')", (iid, d["url"]))}
+        discovery.save_sources(iid, crawl, run.id, used)
     fresh(iid, "financials", st != "failed", bool(total_added or total_corrected), "changed" if total_added or total_corrected else "checked, no change" if total_unchanged else "check failed", None if st != "failed" else detail[:300])
     return out
+
+
+def _plabel(d):
+    return ("FY" if d.get("months") == 12 else f"{d.get('months')}M") + " " + (d.get("period_end") or "")[:7]
+
+
+def _range_queue(docs, rng):
+    """One best document per reporting period inside the range, newest first.
+    Preference: the registration's preferred document set, statements over annual reports, consolidated, English."""
+    lo, hi = f"{rng[0]}-01-01", f"{rng[1]}-12-31"
+    today = now_iso()[:10]
+    best = {}
+    for d in docs:
+        pe = d.get("period_end")
+        if not pe or not d.get("months") or d.get("kind") not in ("statements", "annual-report") or not (lo <= pe <= hi) or pe > today:
+            continue
+        key = (pe, d["months"])
+        rank = (d.get("set_rank", 0), d["kind"] != "statements", d.get("consolidated") is not True, d.get("lang") != "en")
+        if key not in best or rank < best[key][0]:
+            best[key] = (rank, d)
+    return [best[k][1] for k in sorted(best, key=lambda k: (k[0], k[1]), reverse=True)]
+
+
+def extract_range(run, iss, queue, seq_figures, out):
+    """Resumable queue over historical periods. A period whose document was already processed by the current
+    extractor is not downloaded or read again (so an interrupted run resumes where it stopped, and reruns are cheap);
+    every other document is downloaded once, extracted, and its result published to the run as soon as it is saved."""
+    iid = iss["id"]
+    run.begin(seq_figures)
+    run.current_seq = seq_figures
+    added = corrected = unchanged = flagged = reused = 0
+    ocr_new = ocr_skipped = 0
+    msgs = []
+    for i, d in enumerate(queue, 1):
+        lab = _plabel(d)
+        filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
+        if not filing:
+            upsert_filings(iid, [d], run.id, since="1900-01-01")
+            filing = db.row("SELECT * FROM filing WHERE issuer_id=? AND url=?", (iid, d["url"]))
+        if filing and filing["local_path"] and os.path.exists(os.path.join(ROOT, filing["local_path"])) \
+                and (filing["extractor_version"] or 1) >= EXTRACTOR_VERSION and filing["extract_status"] in ("extracted", "partial", "needs review", "failed"):
+            n = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE filing_id=?", (filing["id"],))
+            unchanged += n
+            reused += 1
+            msgs.append(f"{lab}: already processed by extractor v{EXTRACTOR_VERSION} ({filing['extract_status']}, {n} figures) - skipped")
+            run.detail(seq_figures, f"[{i}/{len(queue)}] {msgs[-1]}")
+            continue
+        run.detail(seq_figures, f"[{i}/{len(queue)}] {lab}: " + ("reading saved copy" if filing and filing["local_path"] else "downloading ") + d["url"].split("/")[-1][:70])
+        try:
+            if filing and filing["local_path"] and os.path.exists(os.path.join(ROOT, filing["local_path"])):
+                path = os.path.join(ROOT, filing["local_path"])
+                size, lastmod = os.path.getsize(path), None
+            else:
+                path, h0, size, lastmod = download(iid, d)
+        except net.FetchError as e:
+            msgs.append(f"{lab}: download failed ({e})")
+            run.detail(seq_figures, f"[{i}/{len(queue)}] {msgs[-1]}")
+            continue
+        filing = db.row("SELECT * FROM filing WHERE id=?", (filing["id"],))
+        filing["local_path"] = os.path.relpath(path, ROOT)
+        _, h, res = process_saved(run, iss, filing, d, lambda m: run.detail(seq_figures, f"[{i}/{len(queue)}] {lab}: {m}"))
+        ocr_new += res["ocr_new"]
+        ocr_skipped += res["ocr_cached"]
+        status, part, (a_, u_, fl_, c_) = finish_filing(iss, filing, d, res, h, path, size, run, lastmod)
+        added, unchanged, flagged, corrected = added + a_, unchanged + u_, flagged + fl_, corrected + c_
+        msgs.append(f"{lab}: {part}")
+        (out["review"] if status in ("needs review", "failed") else out["extracted"]).append(lab)
+        run.change("filing", f"{lab} {d.get('title') or ''}".strip(), "added" if a_ else "unchanged", None, f"{status}: {a_} new, {u_} unchanged figures", d["url"])
+        run.flush_changes()   # results appear on the company page while the queue continues
+        run.detail(seq_figures, f"[{i}/{len(queue)}] {lab}: {status} - {a_} new, {u_} unchanged, {fl_} awaiting review")
+    out["msgs"] = msgs
+    out["ocr_new"], out["ocr_skipped"] = ocr_new, ocr_skipped
+    run.outcome["figures"] = {"added": added, "changed": corrected, "unchanged": unchanged}
+    detail = (f"{len(queue)} periods queued, {reused} already processed (skipped), {len(queue) - reused} read. " + "; ".join(msgs)
+              + f". {added} figures saved, {corrected} corrected or retracted, {unchanged} unchanged, {flagged} values awaiting review; OCR pages read {ocr_new}, reused {ocr_skipped}.")
+    st = "ok" if added or corrected else "unchanged" if unchanged or reused else "failed"
+    run.end(seq_figures, st, detail, {"added": added, "changed": corrected, "unchanged": unchanged, "flagged": flagged, "ocr_new": ocr_new, "ocr_skipped": ocr_skipped})
+    return st, detail, (added, corrected, unchanged)
 
 
 def extract_located(run, iss, seq_figures):
@@ -585,8 +702,14 @@ def extract_located(run, iss, seq_figures):
             if c["kind"] not in ("statements", "annual-report") and re.search(r"financial\s+statements|statements?\b", text) and not re.search(r"release|presentation", text):
                 c["kind"] = "statements"
             c["period_end"] = f["period_end"]            # the registered source's dated listing is authoritative for the period
-            if not c.get("months"):
+            fm = re.search(r"\bq([1-3])\s+interim", (f["form"] or "").lower())
+            if re.search(r"^annual|\bannual\s+financial", (f["form"] or "").lower()):
+                c["months"] = 12
+            elif fm:
+                c["months"] = 3 * int(fm.group(1))
+            elif not c.get("months"):
                 c["months"] = 12 if f["period_end"][5:] == "12-31" and re.search(r"\bfy\b|annual|year", text) else None
+            c["is_annual"] = c["months"] == 12
             if c["consolidated"] is None and re.search(r"consolidated|conso\b", text):
                 c["consolidated"] = True
             c["found_on"] = f["source_page"] or f["url"]

@@ -242,14 +242,24 @@ def entity_terms(iss):
     """English search/match term for the issuer and the other listed companies that share its first word.
     'Orascom Construction PLC' -> 'Orascom Construction' because Orascom Development / Orascom Investment exist;
     'Juhayna Food Industries' -> 'Juhayna' (no other issuer starts with it)."""
-    core = re.sub(r"\s+", " ", re.sub(LEGAL_WORDS, " ", iss["name"] or "", flags=re.I).replace(".", " ")).strip()
+    core = re.sub(r"\s+", " ", re.sub(LEGAL_WORDS, " ", re.sub(r"[,.()]", " ", iss["name"] or ""), flags=re.I)).strip()
     words = core.split()
     if not words:
         return "", []
     brand = words[0]
+    # generic first words ('Saudi Arabian Oil', 'Dubai Islamic Bank', 'National Bank of ...') do not identify a company
+    GENERIC = {"saudi", "arabian", "arab", "egyptian", "egypt", "national", "emirates", "dubai", "abu", "dhabi", "united", "general",
+               "international", "first", "gulf", "misr", "alexandria", "cairo", "al", "el", "the", "bank", "islamic", "commercial", "american"}
+    n = 1
+    while n < len(words) and words[n - 1].lower() in GENERIC and n < 3:
+        n += 1
+    if n > 1:
+        brand = " ".join(words[:n])
     sib = [r["name"] for r in db.rows("SELECT name FROM issuer WHERE id<>? AND (name LIKE ? OR name LIKE ?)", (iss["id"], brand + " %", brand + "-%"))]
     sib = [n for n in sib if re.sub(LEGAL_WORDS, " ", n, flags=re.I).split()[:2] != words[:2]]
-    term = " ".join(words[:2]) if sib and len(words) > 1 else brand
+    term = " ".join(words[:max(2, len(brand.split()))]) if sib and len(words) > 1 else brand
+    if sib and len(words) == 1:
+        term = re.sub(r"\s+", " ", re.sub(r"[,.()]", " ", iss["name"])).strip()   # 'Eastern Company', not 'Eastern' 
     sib_terms = list(dict.fromkeys(" ".join(re.sub(LEGAL_WORDS, " ", n, flags=re.I).split()[:2]) for n in sib))
     return term, [s for s in sib_terms if s.lower() != term.lower()]
 
@@ -385,8 +395,19 @@ def press(run, iss, log):
     return found, opened, figures, len(leads)
 
 
+RESEARCH_TTL_HOURS = 12
+
+
 def run_research(run, iss, lst, seq):
     run.begin(seq)
+    last = db.kv_get(f"research_at:{iss['id']}")
+    if last:
+        from datetime import datetime, timezone
+        age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(last["at"].replace("Z", "+00:00"))).total_seconds() / 3600
+        if age_h < RESEARCH_TTL_HOURS:
+            text = f"Research from {last['at'][:16].replace('T', ' ')} UTC reused (younger than {RESEARCH_TTL_HOURS} h; press and provider pages change slowly): {last['text']}"
+            run.end(seq, "unchanged", text[:1500])
+            return text
     msgs = []
     log = lambda m: run.detail(seq, m)
     try:
@@ -414,4 +435,5 @@ def run_research(run, iss, lst, seq):
         db.scalar("SELECT COUNT(*) FROM ownership WHERE issuer_id=?", (iss["id"],))
     # a check that found nothing is recorded as such - it must not make missing ownership data look current
     fresh(iss["id"], "ownership", bool(own), False, "checked" if own else "checked, no ownership data found", None if own else "no ownership source returned data for this issuer")
+    db.kv_set(f"research_at:{iss['id']}", {"at": now_iso(), "text": text[:600]})
     return text

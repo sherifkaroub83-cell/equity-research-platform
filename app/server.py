@@ -265,7 +265,7 @@ def api_company(iid: str):
                              FROM membership_event e JOIN stock_index s ON s.id=e.index_id WHERE e.listing_id IN (SELECT id FROM listing WHERE issuer_id=?) GROUP BY e.index_id""", (iid,))
     fact_count = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND COALESCE(review_status,'')<>'disputed'", (iid,))
     return j({"issuer": iss, "listings": listings, "quote": quote, "rejected_quotes": rejected, "last_bar": last_bar, "market_cap": mcap, "kpis": k, "fact_count": fact_count,
-              "people": people, "owners": owners, "filings": filings, "runs": runs, "active_run": active["id"] if active else None,
+              "people": people, "owners": owners, "governance": db.kv_get(f"governance_search:{iid}"), "filings": filings, "runs": runs, "active_run": active["id"] if active else None,
               "coverage": analytics.coverage(iid), "sources": srcs, "memberships": memberships,
               "ratios": analytics.ratios(iid), "plan": [{"stage": s, "provider": p, "label": l, "url": u} for s, p, l, u in extract.plan_for(db.row("SELECT * FROM issuer WHERE id=?", (iid,)), lst)]})
 
@@ -276,9 +276,16 @@ def api_prices(iid: str, range: str = "1Y"):
     if not lst:
         return j({"bars": []})
     since = _since(range)
-    bars = db.rows("""SELECT d, open o, high h, low l, close c, adj_close a, volume v, provider FROM (
-                      SELECT *, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 WHEN 'yahoo' THEN 1 ELSE 2 END) rn FROM price_bar WHERE listing_id=? AND d>=?)
-                      WHERE rn=1 ORDER BY d""", (lst["id"], since))
+    # series rejected or unresolved by the review are stored but not charted
+    excl = extract.excluded_providers(lst["id"])
+    bars = db.rows(f"""SELECT d, open o, high h, low l, close c, adj_close a, volume v, provider FROM (
+                      SELECT *, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 WHEN 'yahoo' THEN 1 ELSE 2 END) rn FROM price_bar
+                      WHERE listing_id=? AND d>=? AND provider NOT IN ({",".join("?" * len(excl)) or "''"}))
+                      WHERE rn=1 ORDER BY d""", (lst["id"], since, *excl.keys()))
+    reviews = db.rows("SELECT provider, status, reasons, evidence, first_bar, last_bar, n_bars, decided_at FROM price_series_review WHERE listing_id=?", (lst["id"],))
+    for r in reviews:
+        r["reasons"] = json.loads(r["reasons"] or "[]")
+        r["evidence"] = json.loads(r["evidence"] or "{}")
     acts = db.rows("SELECT d, kind, value, detail, provider FROM corporate_action WHERE listing_id=? AND d>=? ORDER BY d", (lst["id"], since))
     splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
     adjusted = 0
@@ -297,7 +304,7 @@ def api_prices(iid: str, range: str = "1Y"):
     for a, b in zip(bars, bars[1:]):
         if (date.fromisoformat(b["d"]) - date.fromisoformat(a["d"])).days > 20:
             gaps.append({"from": a["d"], "to": b["d"]})
-    return j({"bars": bars, "actions": acts, "sources": provs, "gaps": gaps, "currency": lst["currency"], "range": range, "split_adjusted": adjusted, "splits": splits})
+    return j({"bars": bars, "actions": acts, "sources": provs, "gaps": gaps, "currency": lst["currency"], "range": range, "split_adjusted": adjusted, "splits": splits, "reviews": reviews})
 
 
 @app.get("/api/company/{iid}/statements")
@@ -315,12 +322,27 @@ def api_logo(iid: str):
 
 
 @app.post("/api/company/{iid}/extract")
-def api_extract(iid: str):
+async def api_extract(iid: str, request: Request):
+    """Body (optional): {"scope": "latest"} or {"scope": "range", "from": 2022, "to": 2025}."""
+    rng = None
     try:
-        rid, new = extract.start_company_run(iid)
+        body = await request.json()
+    except Exception:
+        body = {}
+    if isinstance(body, dict) and body.get("scope") == "range":
+        try:
+            y0, y1 = sorted((int(body.get("from")), int(body.get("to"))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "from/to years required")
+        this_year = date.today().year
+        if y0 < 1990 or y1 > this_year:
+            raise HTTPException(400, f"years must be between 1990 and {this_year}")
+        rng = (y0, y1)
+    try:
+        rid, new = extract.start_company_run(iid, rng)
     except KeyError:
         raise HTTPException(404)
-    return j({"run_id": rid, "started": new})
+    return j({"run_id": rid, "started": new, "scope": extract.scope_label(rng)})
 
 
 @app.get("/api/runs/{rid}")
@@ -640,7 +662,9 @@ def api_compare(ids: str):
         q = analytics.latest_quote(lst["id"]) if lst else None
         rec = analytics.reconcile(iid)["selected"]
         fy = {k[1]: None for k in rec if k[2] == "FY"}
-        bars = db.rows("""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 ELSE 1 END) rn FROM price_bar WHERE listing_id=?) WHERE rn=1 ORDER BY d""", (lst["id"],)) if lst else []
+        excl = extract.excluded_providers(lst["id"]) if lst else {}
+        bars = db.rows(f"""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 ELSE 1 END) rn FROM price_bar
+                           WHERE listing_id=? AND provider NOT IN ({",".join("?" * len(excl)) or "''"})) WHERE rn=1 ORDER BY d""", (lst["id"], *excl.keys())) if lst else []
         ret1y = None
         if bars:
             ref = (date.fromisoformat(bars[-1]["d"]) - timedelta(days=365)).isoformat()

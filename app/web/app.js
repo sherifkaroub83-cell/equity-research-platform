@@ -101,7 +101,11 @@
         ${r.summary_text ? `<div class="summary ${r.status === "partial" ? "partial" : r.status === "failed" ? "failed" : ""}">${esc(r.summary_text)}</div>` : ""}
         ${(r.summary && r.summary.failed && r.summary.failed.length) ? `<div class="note bad small" style="margin-top:8px"><b>Failed checks</b> - previously verified data is kept and still shown:<br>${r.summary.failed.map(esc).join("<br>")}</div>` : ""}
         <ul class="steps">${steps}</ul>${chHTML}`;
-      if (r.status === "running") this.timer = setTimeout(() => this.tick(), 1200);
+      if (r.status === "running") {
+        this.timer = setTimeout(() => this.tick(), 1200);
+        // a historical queue publishes each filing as it is saved: refresh coverage on the company page while it runs
+        if (r.issuer && location.hash.startsWith("#/c/" + r.issuer.id) && Date.now() - (this.covAt || 0) > 6000) { this.covAt = Date.now(); coverageView(r.issuer.id); statusView(r.issuer.id); }
+      }
       else { activity.poll(); if (r.issuer && location.hash.startsWith("#/c/" + r.issuer.id)) router(true); }
     },
   };
@@ -313,6 +317,10 @@
       <div class="pricebox">${pxBlock}${rej}
         <div class="actions"><button class="btn primary" id="xbtn">${running ? '<span class="spin"></span> Extraction running - view progress' : "⟳ Extract &amp; Update"}</button>
         <button class="btn" id="cmpadd">${cmp.has(id) ? "✓ In comparison" : "+ Compare"}</button></div>
+        <div class="xscope small" title="What Extract & Update should read: the latest annual and interim reports, or every annual and interim report in a range of years">
+          Scope <select id="xscope"><option value="latest">Latest reports</option><option value="range">Historical range…</option></select>
+          <span id="xrange" hidden>from <select id="xfrom">${[...Array(12)].map((_, i) => new Date().getFullYear() - i).map(y => `<option ${y === new Date().getFullYear() - 2 ? "selected" : ""}>${y}</option>`).join("")}</select>
+          to <select id="xto">${[...Array(12)].map((_, i) => new Date().getFullYear() - i).map(y => `<option>${y}</option>`).join("")}</select></span></div>
         <div class="tiny muted">${d.plan.filter(p => p.provider && p.stage !== "save").length} sources: ${esc([...new Set(d.plan.filter(p => p.provider).map(p => p.label.split("·").pop().trim()))].slice(0, 5).join(" · "))}</div></div></section>
       <div id="statussec"><div class="skel" style="width:60%;margin-top:14px"></div></div>
       <div class="section" id="kpis"></div>
@@ -328,8 +336,10 @@
       <div class="section"><div class="sh"><h2>Reporting sources</h2><span class="small muted">where statements are discovered · saved with the evidence for the match</span></div><div id="repsrc"></div></div>
       <div class="section"><div class="sh"><h2>Sources</h2><span class="small muted">every source record behind this page</span></div><div id="srcs"></div></div>`;
 
+    $("#xscope").onchange = () => { $("#xrange").hidden = $("#xscope").value !== "range"; };
     $("#xbtn").onclick = async () => {
-      const r = await api(`/company/${id}/extract`, { method: "POST" });
+      const body = $("#xscope").value === "range" ? { scope: "range", from: +$("#xfrom").value, to: +$("#xto").value } : { scope: "latest" };
+      const r = await api(`/company/${id}/extract`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       runView.show(r.run_id); activity.poll();
       $("#xbtn").innerHTML = '<span class="spin"></span> Extraction running - view progress';
     };
@@ -376,7 +386,8 @@
     const ret = pts.length > 1 ? (pts[pts.length - 1][1] / pts[0][1] - 1) * 100 : null;
     $("#pxnote").innerHTML = pts.length ? `${range}: <span class="${fmt.cls(ret)}">${fmt.arrow(ret)} ${fmt.pct(ret, 1)}</span> · closes in ${esc(p.currency)}${p.splits.length ? ", adjusted for splits/bonus shares" : ""}` : "";
     $("#pxlegend").innerHTML = `<span><i style="background:#15191F"></i>Close</span>${p.actions.length ? `<span><i style="background:#9A5B32;height:8px;width:8px;border-radius:50%"></i>Dividend ex-date</span>` : ""}${p.actions.some(a => a.kind === "split") ? `<span><i style="background:#B23A2C;height:8px;width:8px;border-radius:50%"></i>Split</span>` : ""}${p.gaps.length ? `<span><i style="background:#DCCFB8;height:8px"></i>No data (not interpolated)</span>` : ""}`;
-    $("#pxsrc").innerHTML = `${p.splits.length ? `Split-adjusted: closes before each share split / bonus issue (${p.splits.map(x => `${fmt.date(x.d)} ×${x.value}`).join(", ")}) are divided by the split factor so the series is continuous${p.split_adjusted ? ` (${p.split_adjusted} as-traded bars adjusted in this range)` : ""}. ` : ""}Not adjusted for cash dividends (ex-dates marked). Sources: ${p.sources.map(s => `<b>${esc(s.provider)}</b> ${s.n.toLocaleString()} bars ${fmt.date(s.first)} → ${fmt.date(s.last)}${s.url ? ` (<a href="${esc(s.url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join(" · ") || "none"}. Where providers overlap, the exchange-current provider's close is used.`;
+    $("#pxsrc").innerHTML = `${p.splits.length ? `Split-adjusted: closes before each share split / bonus issue (${p.splits.map(x => `${fmt.date(x.d)} ×${x.value}`).join(", ")}) are divided by the split factor so the series is continuous${p.split_adjusted ? ` (${p.split_adjusted} as-traded bars adjusted in this range)` : ""}. ` : ""}Not adjusted for cash dividends (ex-dates marked). Sources: ${p.sources.map(s => `<b>${esc(s.provider)}</b> ${s.n.toLocaleString()} bars ${fmt.date(s.first)} → ${fmt.date(s.last)}${s.url ? ` (<a href="${esc(s.url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join(" · ") || "none"}. Where providers overlap, the exchange-current provider's close is used.`
+      + ((p.reviews || []).filter(r => r.status !== "ok").map(r => `<div class="note ${r.status === "rejected" ? "bad" : "warn"} small" style="margin-top:6px"><b>${esc(r.provider)} series ${esc(r.status)}</b>${r.status === "rejected" || r.status === "unresolved" ? " - kept, not charted" : " - charted"} (${r.n_bars.toLocaleString()} bars ${fmt.date(r.first_bar)} → ${fmt.date(r.last_bar)}, reviewed ${fmt.ago(r.decided_at)}): ${r.reasons.map(esc).join("; ")}</div>`).join(""));
   }
 
   async function statementsView(id) {
@@ -415,15 +426,17 @@
     if (ceo && chair && ceo === chair) lead.push(card(ceo, "Chair & Chief Executive (combined role)"));
     else { if (chair) lead.push(card(chair, "Chair")); if (ceo) lead.push(card(ceo, "Chief Executive")); }
     const others = ppl.filter(p => p !== ceo && p !== chair);
-    const own = d.owners;
+    const own = d.owners, gs = d.governance;
+    const searched = gs ? `<div class="tiny muted" style="margin-top:6px">Last search ${fmt.ago(gs.at)}: ${gs.pages_searched.length} issuer page${gs.pages_searched.length === 1 ? "" : "s"}${gs.annual_report ? `, <a href="${esc(gs.annual_report)}" target="_blank" rel="noopener">annual report</a>` : ", no annual report found"}${gs.press_term ? `, press search “${esc(gs.press_term)}”` : ""}.</div>` : "";
     $("#people").innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px">
-      <div><div class="people">${lead.join("") || `<div class="empty">No chair or chief executive on record${d.plan.some(p => p.stage === "leadership") ? " - Extract & Update checks the issuer's pages when they are registered" : ""}.</div>`}</div>
+      <div><div class="people">${lead.join("") || `<div class="empty">${gs ? "No usable source found in this search for the chair or chief executive." : "No chair or chief executive on record - Extract &amp; Update searches the issuer's governance pages, annual report and appointment announcements."}${searched}</div>`}</div>
         ${!chair && ceo ? `<div class="small muted" style="margin-top:8px">Chair not identified in the stored sources.</div>` : ""}
-        ${others.length ? `<table class="tbl small" style="margin-top:12px"><thead><tr><th>Other executives</th><th>Role</th><th>Source</th></tr></thead><tbody>${others.map(p => `<tr><td><b>${esc(p.person)}</b></td><td>${esc(p.role)}</td><td class="muted">${esc(p.source_label || "")}${p.as_of ? " · " + esc(p.as_of) : ""}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${others.length ? `<table class="tbl small" style="margin-top:12px"><thead><tr><th>Board &amp; executives</th><th>Role</th><th>Since (effective)</th><th>Evidence</th></tr></thead><tbody>${others.map(p => `<tr><td><b>${esc(p.person)}</b></td><td>${esc(p.role)}</td><td>${p.since ? fmt.date(p.since) : '<span class="muted">not stated</span>'}</td><td class="muted">${p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source_label || "source")}</a>` : esc(p.source_label || "")}${p.as_of ? ` · evidence dated ${esc(p.as_of)}` : ""}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${lead.length || others.length ? searched : ""}
         ${former.length ? `<div class="small" style="margin-top:12px"><b>Leadership changes:</b> ${former.map(p => `${esc(p.person)} (${esc(p.role)})${p.until ? ` until ${fmt.date(p.until)}` : ""} - <a href="${esc(p.source_url)}" target="_blank" rel="noopener">source</a>`).join("; ")}</div>` : ""}</div>
       <div class="card"><div class="card-h"><h3>Owner</h3><span class="tiny muted">controlling / major disclosed holders</span></div><div class="card-b">
-        ${own.length ? own.map(o => `<div style="margin-bottom:12px"><div class="row between"><b>${esc(o.holder)}</b><span class="num">${o.pct != null ? fmt.n(o.pct, 1) + "%" : "—"}</span></div>${o.pct != null ? `<div class="owner-bar"><span style="width:${o.pct}%"></span></div>` : ""}<div class="tiny muted">${o.is_controlling ? "Controlling shareholder · " : ""}as of ${esc(o.as_of || "n/a")} · <a href="${esc(o.source_url)}" target="_blank" rel="noopener">source</a></div></div>`).join("") :
-        `<div class="small muted">No shareholder disclosure has been extracted from a verifiable source for this company yet. This is shown as unknown - not as "no controlling shareholder".</div>`}</div></div></div>`;
+        ${own.length ? own.map(o => `<div style="margin-bottom:12px"><div class="row between"><b>${esc(o.holder)}</b><span class="num">${o.pct != null ? fmt.n(o.pct, 1) + "%" : "—"}</span></div>${o.pct != null ? `<div class="owner-bar"><span style="width:${o.pct}%"></span></div>` : ""}<div class="tiny muted">${o.is_controlling ? "Controlling shareholder · " : ""}effective ${esc(o.as_of || "date not printed")} · <a href="${esc(o.source_url)}" target="_blank" rel="noopener">source</a>${o.note ? ` · ${esc(o.note.slice(0, 120))}` : ""}</div></div>`).join("") :
+        `<div class="small muted">${gs ? "No usable source found in this search." : "No shareholder disclosure has been extracted from a verifiable source yet."} Shown as unknown - not as "no controlling shareholder".</div>${searched}`}</div></div></div>`;
   }
 
   // ------------------------------------------------------------------ financial coverage, reporting sources, original lines

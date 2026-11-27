@@ -169,7 +169,8 @@ def latest_quote(listing_id):
 
 
 def last_close_from_bars(listing_id):
-    return db.row("SELECT d, close, provider FROM price_bar WHERE listing_id=? ORDER BY d DESC LIMIT 1", (listing_id,))
+    return db.row("""SELECT d, close, provider FROM price_bar pb WHERE listing_id=? AND NOT EXISTS (SELECT 1 FROM price_series_review r WHERE r.listing_id=pb.listing_id
+                     AND r.provider=pb.provider AND r.status IN ('rejected','unresolved')) ORDER BY d DESC LIMIT 1""", (listing_id,))
 
 
 def market_cap(iid, price, price_currency):

@@ -102,3 +102,19 @@ IDENTITY, REGISTERED SOURCES AND STATUS (27 Nov 2026, Orascom fix)
   Tests: python -m unittest discover -s tests -v
   Evidence: evidence\2026-11-27d\DIAGNOSIS.md
 
+SPEED, HISTORY, PRICE REVIEW, GOVERNANCE (27 Nov 2026)
+  Registered IR pages (config\issuer-sources.json, Egypt) are listed in Python (app\registered.py) with the
+  registration's own rules; the PowerShell engine no longer re-reads PDFs for them. Unchanged documents are skipped by
+  extractor version + saved copy; OCR is cached; research (12 h) and governance (14 days) searches are reused.
+  Unchanged rerun: Orascom 772 s -> 11 s.
+  Scope (beside Extract & Update): "Latest reports" or "Historical range" from-to. A range run queues one best document
+  per period, newest first, saves and shows each result as it lands, and skips periods already processed (resumable).
+  Price series are reviewed, never deleted: a series is rejected only when independent evidence contradicts it AND
+  another signal (unverified symbol, stale provider timestamp, no traded volume, currency) agrees; rejected and
+  unresolved series stay stored with reasons and are left out of charts (reasons under the chart).
+  Leadership & ownership: issuer governance pages, the latest annual report and dated appointment announcements;
+  each entry keeps its evidence page/line and effective or evidence date; "No usable source found in this search"
+  when nothing is found.
+  Timings per stage: python evidence\run_timings.py <run_id>
+  Evidence: evidence\2026-11-28\RESULTS.md
+

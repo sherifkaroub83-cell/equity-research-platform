@@ -261,3 +261,6 @@ table{border-collapse:collapse;width:100%}
   .hide-sm{display:none}
 }
 .step.rejected .ic{background:var(--warn);border-color:var(--warn)} .step.rejected .st{color:var(--warn)}
+
+.xscope{margin-top:8px;display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;color:var(--muted)}
+.xscope select{font:inherit;padding:2px 4px;border:1px solid var(--rule);background:var(--paper,#fff);border-radius:4px}
