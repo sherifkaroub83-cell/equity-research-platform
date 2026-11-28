@@ -103,7 +103,8 @@ class JobTests(unittest.TestCase):
         st = jobs.preview("EG", "stale")
         self.assertEqual(st["count"], 7, "the issuer with a current quote, recent period and checked profile is not outdated")
         why = jobs.needs("EG", ["EG-T3"])["EG-T3"]
-        self.assertTrue(any(w.startswith("prices:") for w in why) and any(w.startswith("financials:") for w in why) and any(w.startswith("company:") for w in why))
+        self.assertTrue(any(w.startswith("financials:") for w in why) and any(w.startswith("company:") for w in why))
+        self.assertFalse(any(w.startswith("prices:") for w in why))      # prices belong to the price service, not financial jobs
 
     def test_job_runs_isolates_failures_and_snapshot(self):
         with mock.patch.object(extract, "_execute", lambda run, iid: fake_execute(run, iid, fail={"EG-T3"})):

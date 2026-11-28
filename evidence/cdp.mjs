@@ -59,6 +59,12 @@ for (const s of steps) {
   if (s.newtab) { const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?${APP + s.newtab}`, { method: "PUT" })).json(); tab.close(); tab = await new Tab(t).connect(); await sleep(2500); }
   if (s.closetab) { const id = tab.t.id; tab.close(); await fetch(`http://127.0.0.1:${PORT}/json/close/${id}`); const left = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(x => x.type === "page" && x.url.startsWith(APP)).length; log.push({ closed: id, app_tabs_left: left }); console.log("closed tab", id, "app tabs left:", left); if (s.keepclosed) continue; }
   if (s.viewport) { await tab.send("Emulation.setDeviceMetricsOverride", { width: s.viewport[0], height: s.viewport[1], deviceScaleFactor: 1, mobile: s.viewport[0] < 800 }); await sleep(600); }
+  if (s.key) {   // real keyboard input: Tab, Enter, Escape, ArrowRight ...
+    const K = { Tab: [9, "Tab"], Enter: [13, "Enter"], Escape: [27, "Escape"], ArrowRight: [39, "ArrowRight"], ArrowLeft: [37, "ArrowLeft"], " ": [32, "Space"] };
+    const [code, name] = K[s.key] || [0, s.key];
+    for (const type of ["rawKeyDown", "keyUp"]) await tab.send("Input.dispatchKeyEvent", { type, key: s.key, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, ...(s.key === "Enter" && type === "rawKeyDown" ? { text: String.fromCharCode(13) } : {}) });
+    await sleep(250);
+  }
   if (s.reload) { await tab.send("Page.reload", { ignoreCache: true }); await sleep(2000); }
   if (s.wait) await sleep(s.wait);
   if (s.until) {

@@ -220,7 +220,7 @@
           ${it.reasons ? `<div class="tiny muted">selected: ${esc(it.reasons.join("; "))}</div>` : ""}
           ${it.result ? `<div class="tiny">${esc(it.result.slice(0, 260))}</div>` : ""}</td>
         <td class="small n">${it.run_id ? `<a href="#" data-run="${it.run_id}">run</a>` : ""}${it.finished_at && it.started_at ? `<div class="tiny muted">${dur((new Date(it.finished_at) - new Date(it.started_at)) / 1000)}</div>` : ""}</td></tr>`).join("");
-      $("#drawer-body").innerHTML = `<div class="small muted">Each company runs the normal Extract &amp; Update. Click a company for its profile, or <i>run</i> for its stages and changes.</div>
+      $("#drawer-body").innerHTML = `<div class="small muted">Each company runs the normal Extract Financials. Click a company for its profile, or <i>run</i> for its stages and changes.</div>
         <div class="seg" id="jseg" style="margin:10px 0;flex-wrap:wrap">${seg.map(([k, l, n]) => `<button class="${k === this.status ? "on" : ""}" data-s="${k}">${l} ${n}</button>`).join("")}</div>
         <table class="tbl small"><tbody>${rows || '<tr><td class="muted">No companies with this status.</td></tr>'}</tbody></table>
         ${j.items_total > j.items.length ? `<button class="btn sm ghost" id="jmore" style="margin-top:8px">Show more (${j.items_total - j.items.length} not shown)</button>` : ""}
@@ -237,7 +237,7 @@
     const el = $("#mcov"); if (!el) return;
     try { const m = await api("/market/" + code); el.innerHTML = coverageLine(m.coverage); } catch { }
   }
-  const coverageLine = (cv) => `<b class="num" style="font-size:20px">${cv.verified}</b> companies with complete statements extracted &amp; checked · <b class="num">${cv.partial}</b> with partial figures only · <b class="num">${cv.incomplete}</b> with a newer filing still pending · <b class="num">${cv.filings}</b> with filings but nothing extracted · <b class="num">${cv.listing}</b> listing information only`;
+  const coverageLine = (cv) => `Financial statements: <b class="num">${cv.verified}</b> checked · <b class="num">${cv.partial}</b> partial · <b class="num">${cv.incomplete}</b> with a newer filing pending · <b class="num">${cv.filings + cv.listing}</b> without extracted figures`;
 
   async function openMarketJob(code, m, f) {
     const exName = f.ex ? (m.exchanges.find(e => e.code === f.ex) || {}).short || f.ex : null;
@@ -257,7 +257,7 @@
       </fieldset>
       <div class="xscope small" style="justify-content:flex-start">Scope <select id="jscope"><option value="latest">Latest reports</option><option value="range">Historical range…</option></select>
         <span id="jrange" hidden>from <select id="jfrom">${years.map(y => `<option ${y === new Date().getFullYear() - 2 ? "selected" : ""}>${y}</option>`).join("")}</select> to <select id="jto">${years.map(y => `<option>${y}</option>`).join("")}</select></span></div>
-      <div class="tiny muted" style="margin-top:8px">Each company runs the normal Extract &amp; Update - prices, financial statements, profile and leadership${code === "EG" ? ", research" : ""}. Up to 3 companies at a time; documents already read by the current extractor are not downloaded or OCR'd again. You can keep browsing or close this tab; the job continues while the app is running.</div>
+      <div class="tiny muted" style="margin-top:8px">Each company runs the normal Extract Financials - prices, financial statements, profile and leadership${code === "EG" ? ", research" : ""}. Up to 3 companies at a time; documents already read by the current extractor are not downloaded or OCR'd again. You can keep browsing or close this tab; the job continues while the app is running.</div>
       <div class="tiny" id="jbusy" style="margin-top:6px;color:var(--warn)"></div>
       <div class="row between" style="margin-top:12px"><span class="small muted" id="jsum"></span><button class="btn primary" id="jgo" disabled>Start</button></div></div>`;
     document.body.appendChild(wrap);
@@ -351,7 +351,7 @@
         ${m.indices.filter(i => i.featured).slice(0, 4).map(i => `<div class="mrow"><b>${esc(i.short)}</b><span class="num">${i.latest ? fmt.n(i.latest.value) : "—"}</span><span class="num ${fmt.cls(i.latest && i.latest.change_pct)}" style="min-width:80px;text-align:right">${i.latest ? fmt.arrow(i.latest.change_pct) + " " + fmt.pct(i.latest.change_pct) : ""}</span></div>`).join("")}
       </a>`).join("")}</div>
       <div class="layout2 section"><div><div class="sh"><h2>Recent extraction runs</h2><span class="small muted">every run is logged with its sources and changes</span></div>
-        ${runs.length ? `<table class="tbl"><tbody>${runs.map(r => `<tr class="click" data-run="${r.id}"><td style="width:90px"><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" || r.status === "paused" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope.replace("market:", "Market · "))}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small muted">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No runs yet. Open a company and click <b>Extract &amp; Update</b>.</div>`}</div>
+        ${runs.length ? `<table class="tbl"><tbody>${runs.map(r => `<tr class="click" data-run="${r.id}"><td style="width:90px"><span class="tag ${r.status === "done" ? "ok" : r.status === "running" ? "copper" : r.status === "partial" || r.status === "paused" ? "warn" : "bad"}">${r.status}</span></td><td><b>${esc(r.name || r.scope.replace("market:", "Market · "))}</b><div class="small muted">${esc(r.summary_text || "in progress…")}</div></td><td class="n small muted">${fmt.ago(r.started_at)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No runs yet. Open a company and click <b>Extract Financials</b>.</div>`}</div>
         <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px"><h2>News & announcements</h2></div><div class="news" id="homenews"></div></div></div>`;
     $$("[data-run]").forEach(tr => tr.onclick = () => runView.show(tr.dataset.run));
     newsPanel($("#homenews"), "ALL", 12);
@@ -363,95 +363,152 @@
       <div class="m"><span>${esc(n.publisher)}</span><span>${n.published_at ? esc(fmt.when(n.published_at)) : "time not published"}</span><span class="tag ${n.kind === "announcement" ? "copper" : n.kind === "regulator" ? "teal" : ""}">${esc(n.kind)}</span>${n.market ? `<span>${MKT[n.market] || n.market}</span>` : ""}</div></li>`).join("")}</ul>` : `<div class="empty small">No items stored yet for this market.</div>`;
   }
 
-  // ------------------------------------------------------------------ gold, FX and IPO cards (stored observations, own refresh schedule)
+  // ------------------------------------------------------------------ page timers (cleared on every navigation)
+  const page = { timers: [], every(fn, ms) { const t = setInterval(fn, ms); this.timers.push(t); return t; }, clear() { this.timers.forEach(clearInterval); this.timers = []; } };
+  const MSTATE = { open: "Open", "pre-open": "Pre-open", closed: "Closed" };
+  const shortDate = (d) => d ? new Date(d.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—";
+  const decimalsFor = (v) => Math.abs(v) >= 1000 ? 2 : Math.abs(v) >= 1 ? 2 : 4;
+
+  function clockHTML(st) {
+    if (!st) return "";
+    const z = st.timezone, now = new Date();
+    const t = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: z });
+    const nxt = st.state !== "open" && st.next_open ? `Next open ${new Date(st.next_open).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: z })}` : `Session ${st.hours}`;
+    return `<span class="mstate ${st.state}"><i aria-hidden="true"></i>${esc(st.label)}</span><time datetime="${esc(st.local_time)}" title="Local time, ${esc(z)}">${t}</time><span class="muted">${esc(z.split("/")[1].replace("_", " "))} · ${esc(nxt)}</span>`;
+  }
+
+  // ------------------------------------------------------------------ index band
+  function sparkSVG(pts, w = 220, h = 46) {
+    const ys = pts.map(p => p[1]), lo = Math.min(...ys), hi = Math.max(...ys), sp = hi - lo || 1;
+    const xy = pts.map((p, i) => [i / (pts.length - 1) * (w - 4) + 2, h - 4 - (p[1] - lo) / sp * (h - 8)]);
+    const d = xy.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    const last = xy[xy.length - 1];
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d} L ${last[0].toFixed(1)} ${h} L 2 ${h} Z" fill="rgba(199,206,220,.10)"/><path d="${d}" fill="none" stroke="#C7CEDC" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.6" fill="#fff"/></svg>`;
+  }
+
+  function ixCard(ix) {
+    const q = ix.latest, st = ix.market_status, sp = ix.spark1m;
+    const dateOnly = q && /T00:00:00Z$/.test(q.obs_time);
+    const when = q ? (dateOnly ? `Price date ${shortDate(q.obs_time)}` : `${q.obs_kind && /intraday|delayed/i.test(q.obs_kind) ? "Delayed" : "Close"} ${new Date(q.obs_time).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: TZ[ix.market] })}`) : "";
+    const chg = q && q.change_pct != null ? q.change_pct : null;
+    const label = `${ix.short}${q ? `, ${fmt.n(q.value, 2)}, ${chg == null ? "change unknown" : (chg >= 0 ? "up " : "down ") + Math.abs(chg).toFixed(2) + " percent on the previous close"}` : ", no level stored"}. Open index details and constituents.`;
+    return `<a class="ix" href="#/i/${ix.id}" aria-label="${esc(label)}">
+      <div class="ix-top"><span class="ix-name" title="${esc(ix.name)}">${esc(ix.short)}</span><span class="ix-ex">${esc(ix.exchange ? ix.exchange.short : ix.index_provider.split(",")[0].split("(")[0].trim())}</span></div>
+      <div class="ix-lvl">${q ? fmt.n(q.value, decimalsFor(q.value)) : "—"}</div>
+      <div class="ix-chg">${q ? (chg == null ? `<span class="flat">change unknown</span>` : `<span class="${fmt.cls(chg)}">${fmt.arrow(chg)} ${q.change != null ? fmt.chg(q.change, 2) : ""}</span><span class="${fmt.cls(chg)}">${fmt.pct(chg)}</span><span class="per">vs previous close</span>`) : `<span class="flat">No level stored yet</span>`}</div>
+      ${sp ? `<div class="ix-spark" title="Daily closes ${esc(fmt.date(sp.from))} to ${esc(fmt.date(sp.to))}">${sparkSVG(sp.points)}<div class="lab"><span>1-month trend <b>${sp.pct >= 0 ? "+" : "−"}${Math.abs(sp.pct).toFixed(1)}%</b></span><span>${shortDate(sp.from)} – ${shortDate(sp.to)}</span></div></div>`
+        : `<div class="ix-nospark">${ix.history && ix.history.n ? `Only ${ix.history.n} daily level${ix.history.n > 1 ? "s" : ""} stored - a trend needs a month` : "No daily history stored yet"}</div>`}
+      <div class="ix-foot"><span>${esc(when)}${q ? " · " + esc(q.provider) : ""}</span><span>${st ? esc(MSTATE[st.state] || st.state) : ""}</span></div></a>`;
+  }
+  const ixMinor = (ix) => { const q = ix.latest, c = q && q.change_pct; return `<a class="ixm" href="#/i/${ix.id}"><b>${esc(ix.short)}</b><span class="num">${q ? fmt.n(q.value, 2) : "—"}</span>${c != null ? `<span class="num ${fmt.cls(c)}">${fmt.arrow(c)} ${fmt.pct(c)}</span>` : ""}</a>`; };
+
+  // ------------------------------------------------------------------ gold, FX, IPO
   const tzWhen = (iso, tz) => iso ? (iso.length === 10 ? fmt.date(iso) : fmt.when(iso, tz)) : "—";
-  const pendingNote = (what) => `<div class="small muted">${what} activate after the next restart of the app (they are installed but this running copy predates them).</div>`;
+  const pendingNote = (what) => `<div class="small muted" style="margin-top:10px">${what} activate after the next restart of the app.</div>`;
   const refreshLine = (st, label) => {
-    if (!st) return `<div class="tiny muted">${label}: not refreshed yet</div>`;
+    if (!st) return `<div class="tiny muted" style="margin-top:6px">${label}: not refreshed yet</div>`;
     const failed = st.ok === false;
-    return `<div class="tiny ${failed ? "" : "muted"}" ${failed ? 'style="color:var(--loss)"' : ""}>${failed ? `<b>Last refresh failed</b> ${esc(fmt.ago(st.last_attempt))}${st.last_success ? ` · last successful ${esc(fmt.ago(st.last_success))}` : " · no successful refresh yet"}` : `Refreshed ${esc(fmt.ago(st.last_success || st.last_attempt))}`}</div>`;
+    return `<div class="tiny ${failed ? "" : "muted"}" style="margin-top:6px;${failed ? "color:var(--loss)" : ""}">${failed ? `<b>Last refresh failed</b> ${esc(fmt.ago(st.last_attempt))}${st.last_success ? ` · last successful ${esc(fmt.ago(st.last_success))}` : " · no successful refresh yet"}` : `Checked ${esc(fmt.ago(st.last_success || st.last_attempt))} · ${esc(label)}`}</div>`;
   };
   const srcFails = (st) => st && st.sources ? st.sources.filter(s => !s.ok) : [];
-
   const KARAT_PREF = "gold.karat.";
+
   async function goldCard(host, code) {
-    let g; try { g = await api(`/market/${code}/gold`); } catch (e) { host.innerHTML = `<div class="kicker">Gold · per gram</div><h3 class="snap-h">Local gold price</h3>${pendingNote("Gold prices")}`; return; }
+    host.classList.add("snapgold");
+    let g; try { g = await api(`/market/${code}/gold`); } catch (e) { host.innerHTML = `<h3 class="snap-h">Gold</h3>${pendingNote("Gold prices")}`; return; }
     const tz = TZ[code];
     let k = +(localStorage.getItem(KARAT_PREF + code) || g.default_karat);
     if (!g.karats[k]) k = g.default_karat;
     const paint = () => {
       const kk = g.karats[k] || {}, b = kk.best, cur = g.currency;
-      const sel = `<div class="seg karat" role="radiogroup" aria-label="Purity">${Object.keys(g.karats).sort((a, b) => b - a).map(x => `<button role="radio" aria-checked="${+x === k}" class="${+x === k ? "on" : ""}" data-k="${x}" title="${x} karat = ${(x / 24 * 100).toFixed(1)}% gold${+x === g.default_karat ? " (default for this market)" : ""}">${x}K</button>`).join("")}</div>`;
+      const sel = `<div class="seg karat" role="radiogroup" aria-label="Gold purity">${Object.keys(g.karats).sort((a, b2) => b2 - a).map(x => `<button role="radio" aria-checked="${+x === k}" class="${+x === k ? "on" : ""}" data-k="${x}" title="${x} karat = ${(x / 24 * 100).toFixed(1)}% gold${+x === g.default_karat ? " (usual purity in this market)" : ""}">${x}K</button>`).join("")}</div>`;
       let body;
       if (!b) {
         const st = g.status;
-        body = `<div class="snap-v muted">—</div><div class="small muted">${st && st.ok === false ? "The last refresh failed and no earlier observation is stored." : "No observation stored yet - the first refresh runs shortly after start-up."}</div>`;
+        body = `<div class="snap-v muted">—</div><div class="small muted">${st && st.ok === false ? "The last refresh failed and no earlier price is stored." : "No price stored yet - the first refresh runs shortly after start-up."}</div>`;
       } else {
-        const dealer = b.basis === "dealer-quote";
+        const dealer = b.basis === "dealer-quote", calc = b.basis === "calculated";
         const main = dealer ? b.sell : b.value;
         const ch = b.change;
-        const chHTML = ch ? `<span class="${fmt.cls(ch.pct)}" aria-label="${ch.pct >= 0 ? "up" : "down"} ${Math.abs(ch.pct).toFixed(2)} percent">${fmt.arrow(ch.pct)} ${fmt.pct(ch.pct)}</span> <span class="tiny muted">vs ${esc(tzWhen(ch.vs_time, tz))} · same source, purity &amp; basis</span>`
-          : `<span class="tiny muted">No comparable earlier observation (same source, purity and basis) stored yet${b.note_data && b.note_data.source_change ? ` · source shows ${esc(b.note_data.source_change)} on its own comparison` : ""}</span>`;
-        const charges = b.basis === "calculated" ? "Metal value only - excludes making charges, VAT and dealer margin" :
-          `Making charges: ${b.making_included == null ? "not stated by source" : b.making_included ? "included" : "excluded"} · VAT: ${b.vat_included == null ? "not stated by source" : b.vat_included ? "included" : "excluded"}`;
+        const basis = calc ? `Calculated from spot gold and FX - indicative metal value` : dealer ? `Published dealer price · ${esc(b.provider_name.split(" (")[0])}` : `Published retail rate · ${esc(b.provider_name.split(" (")[0])}`;
         const inp = b.inputs;
-        body = `<div class="row" style="gap:6px;align-items:center;margin-top:2px"><span class="tag ${b.basis === "calculated" ? "copper" : "teal"}">${esc(b.basis_label)}</span>${b.stale ? '<span class="tag warn" title="older than the expected refresh interval">stale</span>' : ""}</div>
-          <div class="snap-v"><span class="num">${fmt.n(main, main >= 1000 ? 0 : 2)}</span><span class="snap-u">${esc(cur)} / g</span></div>
-          ${dealer ? `<div class="small snap-sub">Dealer <b>sell</b> price - what you pay${b.buy != null ? `<br>Dealer <b>buy</b> price <b class="num">${fmt.n(b.buy, 2)}</b> - what you receive` : ""}</div>` : `<div class="small snap-sub">${b.basis === "calculated" ? `${k}K = ${k}/24 fine gold · indicative` : "Published retail rate"}</div>`}
-          <div class="small" style="margin-top:4px">${chHTML}</div>
-          <div class="tiny muted" style="margin-top:6px">${esc(charges)}</div>
-          ${inp ? `<details class="tiny" style="margin-top:6px"><summary>Inputs &amp; formula</summary><div class="muted" style="margin-top:4px">Spot ${fmt.n(inp.spot.usd_per_oz, 2)} USD / troy oz${inp.spot.bid ? ` (bid ${fmt.n(inp.spot.bid, 2)} / ask ${fmt.n(inp.spot.ask, 2)}, mid used)` : ""} - <a href="${esc(inp.spot.url)}" target="_blank" rel="noopener">${esc(inp.spot.provider)}</a>, ${esc(tzWhen(inp.spot.obs_time, tz))}${inp.fx ? `<br>FX 1 USD = ${fmt.n(inp.fx.usd_to_local, 4)} ${esc(cur)} (${esc(inp.fx.rate_type === "official-buy-sell" ? "official mid" : "daily composite")}) - <a href="${esc(inp.fx.url)}" target="_blank" rel="noopener">${esc(inp.fx.provider)}</a>, ${esc(tzWhen(inp.fx.obs_time, tz))}` : ""}<br>${esc(inp.formula)}; 1 troy oz = ${g.troy_ounce_g} g</div></details>` : ""}
-          <div class="snap-f"><span>${b.source_url ? `<a href="${esc(b.source_url)}" target="_blank" rel="noopener">${esc(b.provider_name)}</a>` : esc(b.provider_name)}</span><span>${b.provider === "edahab" ? "read" : "observed"} ${esc(tzWhen(b.obs_time, tz))}</span></div>
-          ${kk.all.length > 1 ? `<div class="tiny muted" style="margin-top:4px">Also: ${kk.all.filter(o => o.basis !== b.basis).map(o => `${esc(o.basis_label.toLowerCase())} ${fmt.n(o.sell ?? o.value, 2)} (${esc(tzWhen(o.obs_time, tz))})`).join(" · ")}</div>` : ""}`;
+        body = `<div class="basis ${calc ? "calc" : ""}" style="margin-top:12px"><i aria-hidden="true"></i>${basis}${b.stale ? ' <span class="tag warn">stale</span>' : ""}</div>
+          <div class="snap-v">${fmt.n(main, main >= 1000 ? 0 : 2)}<span class="snap-u">${esc(cur)} per gram</span></div>
+          <div class="small" style="color:var(--ink-2)">${dealer ? `What you pay · the dealer buys back at <b class="num">${fmt.n(b.buy, 2)}</b>` : calc ? `${k}K is ${k}/24 fine gold · no making charges, VAT or dealer margin` : `Retail rate published for ${esc(fmt.date(b.obs_time))}`}</div>
+          <div class="small" style="margin-top:6px">${ch ? `<span class="${fmt.cls(ch.pct)}">${fmt.arrow(ch.pct)} ${fmt.pct(ch.pct)}</span> <span class="muted">vs ${esc(tzWhen(ch.vs_time, tz))}, same source and purity</span>`
+            : `<span class="muted">No earlier price from the same source and purity to compare yet${b.note_data && b.note_data.source_change ? ` · the source itself shows ${esc(b.note_data.source_change)}` : ""}</span>`}</div>
+          ${!calc ? `<div class="tiny muted" style="margin-top:4px">Making charges: ${b.making_included == null ? "not stated by the source" : b.making_included ? "included" : "excluded"} · VAT: ${b.vat_included == null ? "not stated" : b.vat_included ? "included" : "excluded"}</div>` : ""}
+          ${inp ? `<details class="tiny" style="margin-top:6px"><summary>How it is calculated</summary><div class="muted" style="margin-top:4px">Spot ${fmt.n(inp.spot.usd_per_oz, 2)} USD per troy ounce (<a href="${esc(inp.spot.url)}" target="_blank" rel="noopener">${esc(inp.spot.provider)}</a>, ${esc(tzWhen(inp.spot.obs_time, tz))})${inp.fx ? ` × ${fmt.n(inp.fx.usd_to_local, 4)} ${esc(cur)} per USD (<a href="${esc(inp.fx.url)}" target="_blank" rel="noopener">${esc(inp.fx.provider)}</a>, ${esc(tzWhen(inp.fx.obs_time, tz))})` : ""} ÷ ${g.troy_ounce_g} g × ${k}/24</div></details>` : ""}
+          <div class="snap-f"><span>${b.source_url ? `<a href="${esc(b.source_url)}" target="_blank" rel="noopener">${esc(b.provider_name.split(" (")[0])}</a>` : "This desk"}</span><span>${b.provider === "edahab" ? "read" : "as of"} ${esc(tzWhen(b.obs_time, tz))}</span></div>
+          ${kk.all.length > 1 ? `<div class="tiny muted" style="margin-top:4px">Also stored: ${kk.all.filter(o => o.basis !== b.basis).map(o => `${esc(o.basis_label.toLowerCase())} ${fmt.n(o.sell ?? o.value, 2)}`).join(" · ")}</div>` : ""}`;
       }
       const fails = srcFails(g.status).filter(s => ({ EG: ["isagha", "edahab"], AE: ["djg"] }[code] || []).includes(s.provider));
-      host.innerHTML = `<div class="row between" style="align-items:flex-start;gap:8px"><div><div class="kicker">Gold · per gram · ${esc(g.currency)}</div><h3 class="snap-h">${code === "US" ? "Gold price in USD" : "Local gold price"}</h3></div>${sel}</div>${body}
-        ${fails.length && b && b.basis === "calculated" ? `<div class="tiny" style="margin-top:6px;color:var(--warn)">Local published price unavailable: ${fails.map(f => `${esc(f.provider)} - ${esc(f.detail)}`).join("; ")}. Showing the calculated value instead.</div>` : ""}
-        ${code === "SA" && b && b.basis === "calculated" ? `<div class="tiny muted" style="margin-top:6px">No reliable published local retail board was found for Saudi Arabia (sites checked publish spot × 3.75 calculations), so the calculated value is shown.</div>` : ""}
-        ${refreshLine(g.status, `Every ${g.interval_minutes} min`)}`;
-      $$(".karat button", host).forEach(btn => btn.onclick = () => { k = +btn.dataset.k; localStorage.setItem(KARAT_PREF + code, k); paint(); });
+      host.innerHTML = `<div class="row between" style="align-items:flex-start;gap:8px"><div><h3 class="snap-h">Gold</h3><div class="kicker" style="margin-top:3px">per gram in ${esc(g.currency)}</div></div>${sel}</div>${body}
+        ${fails.length && b && b.basis === "calculated" ? `<div class="tiny" style="margin-top:6px;color:var(--warn)">No local published price right now (${fails.map(f => esc(f.provider)).join(", ")}): showing the calculated value.</div>` : ""}
+        ${code === "SA" && b && b.basis === "calculated" ? `<div class="tiny muted" style="margin-top:6px">No reliable local retail board was found for Saudi Arabia, so the value is calculated.</div>` : ""}
+        ${refreshLine(g.status, `every ${g.interval_minutes} min`)}`;
+      $$(".karat button", host).forEach(btn => {
+        btn.onclick = () => { k = +btn.dataset.k; localStorage.setItem(KARAT_PREF + code, k); paint(); $(`.karat [data-k="${k}"]`, host).focus(); };
+        btn.onkeydown = (e) => { if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return; e.preventDefault(); const ks = Object.keys(g.karats).sort((a, b2) => b2 - a).map(Number); const i = ks.indexOf(k) + (e.key === "ArrowRight" ? 1 : -1); k = ks[(i + ks.length) % ks.length]; localStorage.setItem(KARAT_PREF + code, k); paint(); $(`.karat [data-k="${k}"]`, host).focus(); };
+      });
     };
     paint();
   }
 
   async function fxCard(host, code) {
-    let f; try { f = await api(`/market/${code}/fx`); } catch (e) { host.innerHTML = `<div class="kicker">Currency</div><h3 class="snap-h">${code === "US" ? "US dollar" : `US dollar in ${esc(MKT[code])}`}</h3>${pendingNote("Exchange rates")}`; return; }
+    host.classList.add("snapfx");
+    let f; try { f = await api(`/market/${code}/fx`); } catch (e) { host.innerHTML = `<h3 class="snap-h">US dollar</h3>${pendingNote("Exchange rates")}`; return; }
     const tz = TZ[code];
     if (f.is_base) {
-      host.innerHTML = `<div class="kicker">Currency · base</div><h3 class="snap-h">USD is the base currency</h3>
-        <div class="small muted" style="margin-top:2px">US prices on this desk are in US dollars; every other market's rate is quoted against it in the same direction:</div>
-        <table class="tbl small fxmini"><tbody>${f.others.map(o => `<tr><td>1 USD =</td><td class="n"><b>${o.obs ? fmt.n(o.obs.mid, 4) : "—"}</b> ${o.quote}</td><td class="tiny muted">${o.obs ? `${esc(o.obs.rate_type === "official-buy-sell" ? "official mid" : "daily composite")} · ${esc(tzWhen(o.obs.obs_time, tz))}` : "not stored yet"}</td></tr>`).join("")}</tbody></table>
-        ${refreshLine(f.status, "FX")}`;
+      host.innerHTML = `<h3 class="snap-h">US dollar</h3><div class="kicker" style="margin-top:3px">the base currency of this market</div>
+        <div class="small" style="margin-top:12px;color:var(--ink-2)">US prices are quoted in dollars, so there is no local conversion. The desk's other markets, in the same direction:</div>
+        <table class="tbl fxmini" style="margin-top:8px"><tbody>${f.others.map(o => `<tr><td class="small muted">1 USD =</td><td class="n"><b class="num" style="font-size:16px">${o.obs ? fmt.n(o.obs.mid, 4) : "—"}</b> ${o.quote}</td><td class="tiny muted">${o.obs ? `${esc(o.obs.rate_type === "official-buy-sell" ? "official mid" : "market rate")}, ${esc(tzWhen(o.obs.obs_time, tz))}` : "not stored yet"}</td></tr>`).join("")}</tbody></table>
+        ${refreshLine(f.status, "hourly")}`;
       return;
     }
     const off = f.rates.find(r => r.rate_type === "official-buy-sell"), mkt = f.rates.find(r => r.rate_type === "market-composite");
     const main = off || mkt;
-    const rateRow = (r, ref) => `<div class="fxrow"><div><span class="tag ${r.rate_type === "official-buy-sell" ? "teal" : ""}">${r.rate_type === "official-buy-sell" ? "Published reference" : "Market observation"}</span> <span class="small">${esc(r.label)}</span>${r.stale ? ' <span class="tag warn">stale</span>' : ""}</div>
-      <div class="small" style="margin-top:3px">${r.buy != null ? `Buy <b class="num">${fmt.n(r.buy, 4)}</b> · Sell <b class="num">${fmt.n(r.sell, 4)}</b> · mid <span class="num">${fmt.n(r.mid, 4)}</span>` : `<b class="num">${fmt.n(r.mid, 4)}</b>`}
-      ${r.change ? ` <span class="${fmt.cls(r.change.pct)} tiny">${fmt.arrow(r.change.pct)} ${fmt.pct(r.change.pct, 3)}</span> <span class="tiny muted">vs ${esc(tzWhen(r.change.vs_time, tz))}</span>` : ""}</div>
-      <div class="tiny muted"><a href="${esc(r.source_url)}" target="_blank" rel="noopener">${esc(r.provider_name)}</a> · ${r.obs_time.length === 10 ? "rates for " : "as of "}${esc(tzWhen(r.obs_time, tz))}${r.rate_type === "official-buy-sell" ? " · buy = rate at which banks buy USD" : ""}</div></div>`;
-    host.innerHTML = `<div class="kicker">Currency · ${esc(f.quote)}</div><h3 class="snap-h">US dollar in ${esc(MKT[code])}</h3>
-      ${main ? `<div class="snap-v"><span class="snap-u" style="margin:0 6px 0 0">1 USD =</span><span class="num">${fmt.n(main.mid, 4)}</span><span class="snap-u">${esc(f.quote)}</span></div>
-        <div class="tiny muted">${main.rate_type === "official-buy-sell" ? "mid of the central bank's official buy and sell rates" : "daily composite market rate"}</div>` : `<div class="snap-v muted">—</div><div class="small muted">No rate stored yet.</div>`}
-      ${f.peg ? `<div class="fxrow"><div><span class="tag teal">Published reference</span> <span class="small">${esc(f.peg.label)}</span></div><div class="small" style="margin-top:3px"><b class="num">${fmt.n(f.peg.rate, 4)}</b> <span class="tiny muted">fixed since ${esc(f.peg.since)} · <a href="${esc(f.peg.url)}" target="_blank" rel="noopener">source</a></span></div></div>` : ""}
-      ${f.rates.map(r => rateRow(r)).join("")}
-      ${refreshLine(f.status, `Every ${f.interval_minutes} min`)}`;
+    const other = (r) => `<div class="fxrow"><div class="row between" style="gap:8px"><span class="small">${r.rate_type === "official-buy-sell" ? "Central bank official rate" : "Market rate, daily composite"}</span><b class="num" style="font-size:15px">${fmt.n(r.mid, 4)}</b></div>
+      <div class="tiny muted">${r.buy != null ? `buy ${fmt.n(r.buy, 4)} · sell ${fmt.n(r.sell, 4)} · ` : ""}<a href="${esc(r.source_url)}" target="_blank" rel="noopener">${esc(r.provider_name.split(" - ")[0].split(" (")[0])}</a>, ${r.obs_time.length === 10 ? "rates for " : ""}${esc(tzWhen(r.obs_time, tz))}${r.stale ? " · stale" : ""}</div></div>`;
+    host.innerHTML = `<h3 class="snap-h">US dollar</h3><div class="kicker" style="margin-top:3px">exchange rate in ${esc(MKT[code])}</div>
+      ${main ? `<div class="fxdir" style="margin-top:12px">1 USD =</div><div class="snap-v" style="margin-top:2px">${fmt.n(main.mid, 4)}<span class="snap-u">${esc(f.quote)}</span></div>
+        <div class="small" style="color:var(--ink-2)">${main.rate_type === "official-buy-sell" ? `Central bank official rate (published reference), mid of buy ${fmt.n(main.buy, 4)} and sell ${fmt.n(main.sell, 4)}` : "Market rate, daily composite of market sources"}</div>
+        <div class="small" style="margin-top:4px">${main.change ? `<span class="${fmt.cls(main.change.pct)}">${fmt.arrow(main.change.pct)} ${fmt.pct(main.change.pct, 3)}</span> <span class="muted">vs ${esc(tzWhen(main.change.vs_time, tz))}, same source and rate type</span>` : `<span class="muted">${main.obs_time.length === 10 ? "Rates for" : "As of"} ${esc(tzWhen(main.obs_time, tz))} · no earlier rate of the same type to compare</span>`}</div>`
+        : `<div class="snap-v muted">—</div><div class="small muted">No rate stored yet.</div>`}
+      ${f.peg ? `<div class="fxrow"><div class="row between" style="gap:8px"><span class="small">Official peg (published reference)</span><b class="num" style="font-size:15px">${fmt.n(f.peg.rate, 4)}</b></div><div class="tiny muted">fixed since ${esc(f.peg.since)} · <a href="${esc(f.peg.url)}" target="_blank" rel="noopener">${esc(f.peg.label.split(" - ")[1] || "central bank")}</a></div></div>` : ""}
+      ${f.rates.filter(r => r !== main).map(other).join("")}
+      <div style="margin-top:auto">${refreshLine(f.status, "hourly")}</div>`;
   }
 
   const IPO_TAG = { open: "ok", upcoming: "teal", pricing: "copper", listed: "", postponed: "warn", withdrawn: "bad", cancelled: "bad" };
   async function ipoCard(host, code) {
-    let d; try { d = await api(`/market/${code}/ipos`); } catch (e) { host.innerHTML = `<div class="kicker">IPOs</div><h3 class="snap-h">IPOs in ${esc(MKT[code])}</h3>${pendingNote("IPO listings")}`; return; }
-    const c = d.counts, open = d.items.filter(o => o.status === "open"), failed = d.status && d.status.ok === false;
-    const next = d.items.filter(o => o.status === "upcoming");
-    const head = code === "US" ? (next.length ? `<div class="snap-v"><span class="num">${next.length}</span><span class="snap-u">expected to price</span></div>
-        ${next.slice(0, 2).map(o => `<div class="small"><b>${esc(o.name)}</b> · expected ${esc(fmt.date(o.listing_date))}${o.kind !== "IPO" ? ` <span class="tag">${esc(o.kind)}</span>` : ""}</div>`).join("")}<div class="tiny muted">US IPOs are book-built; no public subscription window</div>`
-        : `<div class="snap-v" style="font-size:20px">${failed && !d.items.length ? '<span style="color:var(--loss)">Refresh failed</span>' : "None on the IPO calendar"}</div>`) : open.length ? `<div class="snap-v"><span class="num">${open.length}</span><span class="snap-u">subscription${open.length > 1 ? "s" : ""} open</span></div>
-        ${open.slice(0, 2).map(o => `<div class="small"><b>${esc(o.name)}</b> · closes ${esc(fmt.date(o.sub_close))}${o.sub_close_time ? " " + esc(o.sub_close_time) : ""} (${esc(d.tz.split("/")[1].replace("_", " "))} time)</div>`).join("")}`
-      : `<div class="snap-v" style="font-size:20px">${failed && !d.items.length ? '<span style="color:var(--loss)">Refresh failed</span>' : "No subscription open"}</div>
-        <div class="small muted">${failed && !d.items.length ? "Not the same as “no IPOs”: the sources could not be read." : `as of ${esc(fmt.date(d.today))} (${esc(d.tz)})`}</div>`;
-    host.innerHTML = `<a class="snap-link" href="#/ipos/${code}" aria-label="IPOs in ${esc(MKT[code])}: open the IPO page"><div class="kicker">IPOs · ${esc(MKT[code])}</div><h3 class="snap-h">Offerings ›</h3>${head}
-      <div class="row wrap" style="gap:4px;margin-top:8px">${["upcoming", "pricing", "listed", "withdrawn", "postponed"].filter(s => c[s]).map(s => `<span class="tag ${IPO_TAG[s]}">${c[s]} ${esc(d.labels[s].toLowerCase())}</span>`).join("") || '<span class="tiny muted">no upcoming or recent offerings recorded</span>'}</div>
-      <div class="tiny muted" style="margin-top:8px">${code === "US" ? "Automated US calendar" : `Register checked ${esc(d.register_check ? fmt.date(d.register_check.at) : "—")}`} · ${d.status ? (failed ? '<span style="color:var(--loss)">last refresh failed</span>' : "refreshed " + esc(fmt.ago(d.status.last_success))) : "not refreshed yet"}</div></a>`;
+    host.classList.add("snapipo");
+    let d; try { d = await api(`/market/${code}/ipos`); } catch (e) { host.innerHTML = `<div style="padding:16px 18px"><h3 class="snap-h">IPOs</h3>${pendingNote("IPO listings")}</div>`; return; }
+    const c = d.counts, open = d.items.filter(o => o.status === "open"), up = d.items.filter(o => o.status === "upcoming"), failed = d.status && d.status.ok === false;
+    const cal = (iso, lbl) => iso && iso.length === 10 ? `<div class="ipo-cal" aria-hidden="true"><div class="m">${new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}</div><div class="d">${+iso.slice(8)}</div></div>` : `<div class="ipo-cal" aria-hidden="true"><div class="m">${lbl}</div><div class="d">?</div></div>`;
+    let head;
+    if (open.length) {
+      const o = open[0];
+      head = `<div class="row" style="gap:10px;align-items:baseline;margin-top:12px"><span class="ipo-open-n">${open.length}</span><span class="small"><b>subscription${open.length > 1 ? "s" : ""} open</b> now</span></div>
+        <div class="ipo-next">${cal(o.sub_close, "Close")}<div class="small"><b>${esc(o.name)}</b><div class="muted">Subscription closes ${esc(fmt.date(o.sub_close))}${o.sub_close_time ? ` at ${esc(o.sub_close_time)}` : ""}, ${esc(d.tz.split("/")[1].replace("_", " "))} time${o.sub_close_time ? "" : " (cutoff time not published)"}</div></div></div>`;
+    } else if (up.length) {
+      const o = up[0], dt = code === "US" ? o.listing_date : (o.sub_open || o.listing_date);
+      head = `<div class="small" style="margin-top:12px"><b>No subscription open</b> · ${up.length} upcoming</div>
+        <div class="ipo-next">${cal(dt, code === "US" ? "Price" : "Next")}<div class="small"><b>${esc(o.name)}</b>${o.kind !== "IPO" ? ` <span class="tag">${esc(o.kind)}</span>` : ""}<div class="muted">${code === "US" ? `expected to price and trade ${esc(fmt.date(o.listing_date))}` : o.sub_open ? `subscription opens ${esc(fmt.date(o.sub_open))}` : o.listing_date ? `listing expected ${esc(o.listing_date.length === 7 ? new Date(o.listing_date + "-01T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) : fmt.date(o.listing_date))}` : "dates not announced"}</div></div></div>`;
+    } else if (failed && !d.items.length) {
+      head = `<div class="small" style="margin-top:12px;color:var(--loss)"><b>The IPO sources could not be read</b></div><div class="small muted">This is not the same as no IPOs. Last successful check: ${d.status.last_success ? esc(fmt.when(d.status.last_success, TZ[code])) : "never"}.</div>`;
+    } else {
+      const last = d.items.find(o => o.status === "listed");
+      head = `<div class="small" style="margin-top:12px"><b>No open or upcoming offerings</b> <span class="muted">as of ${esc(fmt.date(d.today))}</span></div>
+        ${!last && code === "SA" ? `<div class="ipo-next" style="grid-template-columns:1fr"><div class="small"><b>Partial coverage</b><div class="muted">The Saudi Exchange and CMA calendars cannot be read automatically, so offerings are entered from issuer announcements and named reports. Recent IPO headlines are on the IPO page.</div></div></div>` : ""}
+        ${last ? `<div class="ipo-next">${cal(last.listing_date, "Listed")}<div class="small"><b>${esc(last.name)}</b><div class="muted">latest listing${last.exchange_short ? " on " + esc(last.exchange_short) : ""}, ${esc(fmt.date(last.listing_date))}${last.price_final != null ? ` at ${esc(last.currency || "")} ${fmt.n(last.price_final, 2)}` : ""}</div></div></div>` : ""}`;
+    }
+    const cover = code === "US" ? "US calendar, refreshed automatically" : `Official documents and named reports, checked ${d.register_check ? esc(fmt.date(d.register_check.at)) : "—"}`;
+    host.innerHTML = `<a class="snap-link" href="#/ipos/${code}" aria-label="IPOs in ${esc(MKT[code])}: ${open.length} subscriptions open, ${up.length} upcoming. Open the IPO page">
+      <h3 class="snap-h">IPOs</h3><div class="kicker" style="margin-top:3px">offerings in ${esc(MKT[code])}</div>${head}
+      <div class="row wrap" style="gap:5px;margin-top:10px">${["pricing", "listed", "withdrawn", "postponed"].filter(s => c[s]).map(s => `<span class="tag ${IPO_TAG[s]}">${c[s]} ${esc(d.labels[s].toLowerCase())}</span>`).join("")}</div>
+      <div class="tiny muted" style="margin-top:8px">${esc(cover)}${failed ? ' · <span style="color:var(--loss)">last refresh failed</span>' : ""}</div>
+      <div class="ipo-more"><span>Open the IPO page</span><span aria-hidden="true">›</span></div></a>`;
   }
 
   function exchangesSection(m) {
@@ -549,55 +606,176 @@
           <div class="tiny muted" style="margin-top:6px">Headlines found by news search, deduplicated by title; open at the publisher.</div></div></div>`;
   }
 
+  // ------------------------------------------------------------------ price bar (independent price service)
+  function priceBar(host, code, getEx, onUpdated) {
+    let ps = null, jobId = null, jobTimer = null;
+    const exName = (ex) => ex ? ex.split("-")[1].replace("NASDAQDUBAI", "Nasdaq Dubai") : null;
+    const render = () => {
+      if (!ps) { host.innerHTML = `<div class="pb-meta">Price service activates after the next restart of the app.</div>`; return; }
+      const ex = getEx();
+      const fr = Object.entries(ps.freshness).filter(([e]) => !ex || e === ex).map(([, v]) => v);
+      const sum = (k) => fr.reduce((a, v) => a + (v[k] || 0), 0);
+      const n = sum("n"), cur = sum("current"), stale = sum("stale"), miss = sum("missing");
+      const j = ps.active_job, lj = ps.last_job, s = ps.settings;
+      const lastTxt = lj ? `Last refresh ${fmt.ago(lj.finished_at || lj.started_at)}: ${lj.counts.priced != null ? `${lj.counts.priced.toLocaleString()} of ${lj.listings.toLocaleString()} priced in ${Math.round(lj.seconds)} s` : esc(lj.note || lj.status)}${lj.status === "failed" ? " (failed - stored prices kept)" : ""}` : "Not refreshed yet";
+      const providersTxt = lj ? Object.entries(lj.providers).map(([p, v]) => `${p} ${v.requests} request${v.requests === 1 ? "" : "s"}${v.failed_requests ? `, ${v.failed_requests} failed` : ""}`).join(" · ") : "";
+      host.innerHTML = `<div class="pb-fresh" aria-live="polite">
+          <span><span class="big">${cur.toLocaleString()}</span> <span class="lab">current</span></span>
+          <span title="From an older session than the latest one"><span class="big ${stale ? "warnnum" : ""}">${stale.toLocaleString()}</span> <span class="lab">older session</span></span>
+          <span title="No price stored: no ticker resolved yet, or no provider answered"><span class="big">${miss.toLocaleString()}</span> <span class="lab">no price</span></span></div>
+        <div class="pb-meta">${j ? `<span class="pb-run"><span class="spin dark" aria-hidden="true"></span>Refreshing prices · ${Math.round(j.seconds)} s</span>` : esc(lastTxt)}${providersTxt && !j ? `<span class="scope">${esc(providersTxt)}</span>` : ""}
+          <span class="scope">Covers all ${n.toLocaleString()} ${ex ? exName(ex) : esc(MKT[code])} listings, whatever page or search is shown, plus index levels.</span></div>
+        <div class="pb-ctl"><label class="switch" title="Every ${s.open_minutes}${code === "US" ? " (15 for the USA)" : ""} min while the exchange is open, every ${s.closed_hours} h when closed"><input type="checkbox" id="pbauto" ${s.auto ? "checked" : ""}> Auto-refresh</label>
+          <button class="btn teal" id="pbgo" ${j ? "disabled" : ""}>${j ? '<span class="spin"></span> Refreshing…' : "Refresh prices"}</button></div>`;
+      $("#pbgo", host).onclick = go;
+      $("#pbauto", host).onchange = async (e) => { ps.settings = await api("/prices/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto: e.target.checked }) }); render(); };
+    };
+    const state = async () => { try { ps = await api(`/market/${code}/prices`); } catch { ps = null; } render(); if (ps && ps.active_job) track(ps.active_job.id); };
+    const track = (id) => {
+      if (jobTimer && jobId === id) return;
+      jobId = id; clearInterval(jobTimer);
+      jobTimer = page.every(async () => {
+        let jb; try { jb = await api(`/prices/job/${id}`); } catch { return; }
+        if (ps) ps.active_job = jb.status === "running" ? jb : null;
+        if (jb.status !== "running") { clearInterval(jobTimer); jobTimer = null; jobId = null; await state(); onUpdated(); }
+        else render();
+      }, 2000);
+    };
+    async function go() {
+      const ex = getEx();
+      $("#pbgo", host).disabled = true;
+      try { const r = await api(`/market/${code}/prices/refresh${ex ? "?exchange=" + ex : ""}`, { method: "POST" }); if (ps) ps.active_job = r.job; render(); track(r.job_id); }
+      catch (e) { alert("Could not start the price refresh: " + e.message); render(); }
+    }
+    state();
+    page.every(state, 60000);
+    return { render, state };
+  }
+
+  // ------------------------------------------------------------------ market page
   async function viewMarket(code, params) {
     params = params || {};
     const m = await api("/market/" + code);
+    let mst = null; try { mst = (await api(`/market/${code}/prices`)).status; } catch { }
     const featured = m.indices.filter(i => i.featured), minor = m.indices.filter(i => !i.featured);
-    view.innerHTML = `<section class="hero"><div><div class="kicker">Market · ${esc(m.currency)} · ${esc(m.timezone)}</div><h1 style="margin-top:8px">${esc(m.name)}</h1>
-      <p>${m.exchanges.map(e => `<b>${esc(e.short)}</b> ${esc(e.name)} - ${e.listings.toLocaleString()} listed securities`).join(" · ")}</p></div>
-      <div style="text-align:right"><div class="row" style="gap:8px;justify-content:flex-end"><button class="btn primary" id="mjob" title="Run Extract &amp; Update for many companies of this market, unattended">⟳ Extract Market</button><button class="btn teal" id="mrefresh">Refresh market data</button></div><div class="small muted" style="margin-top:6px">${m.last_run ? `Last refresh ${fmt.ago(m.last_run.started_at)}: ${esc(m.last_run.summary_text || m.last_run.status)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Not refreshed yet"}</div></div></section>
-      ${m.coverage ? `<div class="card card-b" style="margin-top:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:center;justify-content:space-between"><div><div class="kicker">Financial coverage</div><div style="margin-top:4px" id="mcov">${coverageLine(m.coverage)}</div>
-        <div class="small muted" style="margin-top:2px">${code === "EG" ? "Open any company and click <b>Extract &amp; Update</b>: the desk discovers the issuer's investor-relations source, finds its latest annual and interim statements and extracts them - no configuration needed." : "Statements come from exchange disclosures or SEC filings."}</div></div>
-        ${m.recent_discoveries && m.recent_discoveries.length ? `<div class="small"><div class="kicker" style="margin-bottom:4px">Gained financials through discovery</div>${m.recent_discoveries.map(r => `<a href="#/c/${r.id}">${esc(r.name)}</a> <span class="muted">(${r.n} figures, ${fmt.ago(r.at)})</span>`).join("<br>")}</div>` : ""}</div>` : ""}
-      <div class="snap" aria-label="Gold, currency and IPOs"><div class="card snapcard" id="snapgold"><div class="skel" style="width:60%"></div></div><div class="card snapcard" id="snapfx"><div class="skel" style="width:60%"></div></div><div class="card snapcard snapipo" id="snapipo"><div class="skel" style="width:60%"></div></div></div>
-      <div class="section"><div class="sh"><h2>Principal indices</h2><span class="small muted">latest stored observation · click an index for history and constituents</span></div>
-        <div class="icards">${featured.map(i => indexCard(i)).join("")}</div>
-        ${minor.length ? `<div class="icards" style="margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">${minor.map(i => indexCard(i, true)).join("")}</div>` : ""}
-        <div class="small muted" style="margin-top:8px">${featured.map(i => `<b>${esc(i.short)}</b>: ${esc(i.index_provider)}${i.exchange ? ` · exchange: ${esc(i.exchange.name)}` : ""}`).join(" &nbsp;|&nbsp; ")}</div></div>
+    const total = m.directory_total ?? m.exchanges.reduce((a, e) => a + e.listings, 0);
+    const saved = JSON.parse(sessionStorage.getItem("dir." + code) || "{}");
+    const st = { q: "", ex: params.ex || saved.ex || "", cov: params.cov || "", sort: params.sort || saved.sort || "default" };
+    view.innerHTML = `<section class="mhead">
+        <div><h1 class="mtitle">${esc(m.name)}</h1>
+          <div class="msub">${m.exchanges.map(e => `<span><b>${esc(e.short)}</b> ${esc(e.name)}</span>`).join("")}<span>${total.toLocaleString()} companies · prices in ${esc(m.currency)}</span></div></div>
+        <div class="mhead-r"><div class="mclock" id="mclock">${clockHTML(mst)}</div>
+          <div class="mhead-actions"><button class="btn" id="mjob" title="Extract financial statements, filings, profiles and leadership for many companies, unattended">Extract Financials…</button>
+            <button class="btn ghost" id="mrefresh" title="Index membership changes and news feeds for this market">Update membership &amp; news</button></div>
+          <div class="tiny muted">${m.last_run ? `Membership &amp; news ${fmt.ago(m.last_run.started_at)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Membership &amp; news not checked yet"}</div></div></section>
+      <section class="pricebar" id="pricebar" aria-label="Price service"></section>
+      <section aria-label="Principal indices"><div class="iband" id="iband">${featured.map(ixCard).join("")}</div>
+        ${minor.length ? `<div class="ixminor">${minor.map(ixMinor).join("")}</div>` : ""}
+        <div class="ixnote">Daily change compares the latest level with the previous session's close; the sparkline shows one month of daily closes. Select an index for its history and constituents.</div></section>
+      <div class="snap" aria-label="Gold, currency and IPOs"><div class="card snapcard" id="snapgold"><div class="skel" style="width:60%"></div></div><div class="card snapcard" id="snapfx"><div class="skel" style="width:60%"></div></div><div class="card snapcard" id="snapipo"><div class="skel" style="width:60%"></div></div></div>
       ${exchangesSection(m)}
-      <div class="layout2 section" id="dirsec"><div><div class="sh"><h2>Company directory</h2><span class="small muted" id="dircount"></span></div>
-        <div class="row wrap" style="margin-bottom:10px"><input id="dirq" type="search" placeholder="Filter by name, ticker or ISIN (English or Arabic)" style="flex:1;min-width:240px;padding:8px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--card);font:inherit">
-        ${m.coverage ? `<div class="seg" id="dircov"><button class="on" data-cov="">All</button><button data-cov="verified" title="At least one complete statement (income statement with revenue and profit, or a balance sheet) extracted from a filing with a verified column period and passing its statement checks; not necessarily reviewed by a person">Extracted &amp; checked ${m.coverage.verified}</button><button data-cov="partial" title="Some figures stored, but no complete statement for any period">Partial figures ${m.coverage.partial}</button><button data-cov="incomplete" title="A newer statement filing was found than the latest period extracted">Newer filing pending ${m.coverage.incomplete}</button><button data-cov="filings">Filings found, nothing extracted ${m.coverage.filings}</button><button data-cov="listing">Listing only ${m.coverage.listing}</button></div>` : ""}
-        <div class="seg" id="direx">${m.exchanges.length > 1 ? `<button class="on" data-ex="">All</button>` + m.exchanges.map(e => `<button data-ex="${e.code}">${esc(e.short)}</button>`).join("") : ""}</div></div>
-        <div class="card" style="max-height:720px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody"></tbody></table></div>
-        <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} roster: ${esc(e.roster_source || "not retrieved")} (${e.roster_at ? fmt.when(e.roster_at) : "—"})`).join(" · ")}</span><button class="btn sm ghost" id="dirmore" hidden>Show more</button></div></div>
-        <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px"><h2>News & announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews"></div></div></div>`;
-    $("#mjob").onclick = () => openMarketJob(code, m, { q, ex, cov });
+      <div class="layout2 section" id="dirsec"><div class="dir"><div class="sh"><h2>Company directory</h2><span class="small muted" id="dircount"></span></div>
+        ${m.coverage ? `<div class="small muted" id="mcov" style="margin:-4px 0 10px">${coverageLine(m.coverage)}</div>` : ""}
+        <div class="dir-tools"><input id="dirq" type="search" placeholder="Filter by name, ticker or ISIN (English or Arabic)" aria-label="Filter the directory">
+          <div class="chips" role="group" aria-label="Movers"><button class="chip" data-sortchip="change_desc" aria-pressed="false"><span class="up" aria-hidden="true">▲</span> Top gainers</button><button class="chip" data-sortchip="change_asc" aria-pressed="false"><span class="down" aria-hidden="true">▼</span> Top losers</button></div>
+          ${m.exchanges.length > 1 ? `<div class="seg" id="direx" role="group" aria-label="Exchange"><button data-ex="">All</button>${m.exchanges.map(e => `<button data-ex="${e.code}">${esc(e.short)}</button>`).join("")}</div>` : ""}</div>
+        ${m.coverage ? `<div class="seg" id="dircov" style="margin-bottom:10px;flex-wrap:wrap" role="group" aria-label="Financial coverage"><button data-cov="">All</button><button data-cov="verified" title="At least one complete statement extracted and checked">Statements checked ${m.coverage.verified}</button><button data-cov="partial">Partial figures ${m.coverage.partial}</button><button data-cov="incomplete">Newer filing pending ${m.coverage.incomplete}</button><button data-cov="filings">Filings, nothing extracted ${m.coverage.filings}</button><button data-cov="listing">Listing only ${m.coverage.listing}</button></div>` : ""}
+        <div class="card" style="max-height:760px;overflow:auto;position:relative" id="dirbox"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th>
+          <th class="n sortable" id="thchg" aria-sort="none"><div class="thwrap"><button class="sortbtn" id="chgsort" title="Sort by daily change">Change <span class="ind" aria-hidden="true"></span></button><button class="info" id="chginfo" aria-expanded="false" aria-controls="chgpop" aria-label="How change is calculated">i</button></div></th>
+          <th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody"></tbody></table>
+          <div class="pop" id="chgpop" role="dialog" aria-label="How change is calculated" hidden>
+            <b>Change compares the latest available price with the previous trading session's close.</b>
+            <div class="formula">Change % = (Latest price − Previous close) ÷ Previous close × 100</div>
+            For example, a latest price of 110 against a previous close of 100 is <b>+10%</b>.
+            <p>Delayed quotes (about 15 minutes) compare today's latest trade with the last session's close; end-of-day quotes compare that session's close with the session before it. The session date is shown under the price.</p>
+            <p>The previous close is the provider's own, on the same basis as the price, so share splits do not create false moves. With no meaningful previous close (missing or zero) the change is shown as unavailable. Quotes from an older session are listed after today's movers and never lead them. Movement since the last refresh is a different figure and is never shown as change.</p></div></div>
+        <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} roster: ${esc(e.roster_source || "not retrieved")}${e.roster_at ? " (" + fmt.date(e.roster_at) + ")" : ""}`).join(" · ")}</span><span><span class="reordered" id="reord"></span> <button class="btn sm ghost" id="dirmore" hidden>Show more</button></span></div></div>
+        <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:10px"><h2>News &amp; announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews"></div></div></div>`;
+    $("#mjob").onclick = () => openMarketJob(code, m, { q: st.q, ex: st.ex, cov: st.cov });
     $("#mrefresh").onclick = async () => { const r = await api(`/market/${code}/refresh`, { method: "POST" }); runView.show(r.run_id); activity.poll(); };
     $$("[data-run]").forEach(a => a.onclick = (e) => { e.preventDefault(); runView.show(a.dataset.run); });
-    let off = 0, ex = "", q = "", cov = params.cov || "";
-    const load = async (reset) => {
-      if (reset) off = 0;
-      const r = await api(`/directory?market=${code}&limit=80&offset=${off}${q ? "&q=" + encodeURIComponent(q) : ""}${ex ? "&exchange=" + ex : ""}${cov ? "&coverage=" + cov : ""}`);
-      const rows = r.rows.map(c => `<tr class="click" data-c="${c.id}"><td><a href="#/c/${c.id}"><b>${esc(c.name)}</b></a>${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}</td>
+    page.every(async () => { try { $("#mclock").innerHTML = clockHTML((await api(`/market/${code}/prices`)).status); } catch { } }, 30000);
+
+    // ---- directory: server-side sort over the whole filtered set, then pagination
+    let off = 0, seenOld = false, seenNone = false, since = null, needResort = false;
+    const persist = () => sessionStorage.setItem("dir." + code, JSON.stringify({ ex: st.ex, sort: st.sort }));
+    const quoteCells = (c) => {
+      const px = c.price != null ? `<span class="v">${fmt.n(c.price, decimalsFor(c.price))}</span><span class="s">${esc(c.currency || "")} · ${c.trade_date ? shortDate(c.trade_date) : ""}${c.stale ? " · older session" : ""}</span>` : `<span class="na" title="No price stored: ${c.ticker ? "no provider answered for this ticker yet" : "no ticker resolved yet"}">no price</span>`;
+      const ch = c.change_pct != null ? `<span class="p ${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct)}</span><span class="a">${fmt.chg(c.change, decimalsFor(c.price || 1))}</span>`
+        : c.price != null ? `<span class="na" title="No meaningful previous close (missing or zero), so the change is unavailable">unavailable</span>` : "";
+      const tip = c.price != null ? `${c.quote_type || ""} · ${c.provider}${c.obs_inferred ? " · session date only" : ` · observed ${fmt.when(c.obs_time, TZ[code])}`}${c.prev_close ? ` · previous close ${fmt.n(c.prev_close, decimalsFor(c.prev_close))}` : ""}` : "";
+      return [px, ch, tip];
+    };
+    const rowHTML = (c) => { const [px, ch, tip] = quoteCells(c);
+      return `<tr class="click ${c.stale ? "stale" : ""}" data-c="${c.id}" data-lid="${c.listing_id}"><td><a href="#/c/${c.id}"><b>${esc(c.name)}</b></a>${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}</td>
         <td class="mono">${esc(c.ticker || "—")}<div class="tiny muted">${esc(c.exchange_code.split("-")[1])}</div></td><td class="small hide-sm">${esc(c.sector || "")}</td>
-        <td class="n">${c.price != null ? fmt.n(c.price) + ` <span class="tiny muted">${esc(c.currency)}</span>` : '<span class="na">not retrieved</span>'}</td><td class="n">${c.change_pct != null ? `<span class="${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct)}</span>` : ""}</td>
-        <td class="n hide-sm">${c.facts ? `<span class="tag teal" title="latest period ${esc(c.fin_latest || "")}">${c.facts} figures · to ${esc((c.fin_latest || "").slice(0, 7))}</span>` : c.filings ? `<span class="tag warn">${c.filings} filings located</span>` : '<span class="na">listing only</span>'}</td></tr>`).join("");
-      if (reset) $("#dirbody").innerHTML = rows; else $("#dirbody").insertAdjacentHTML("beforeend", rows);
-      $("#dircount").textContent = `${r.total.toLocaleString()} companies${q ? ` matching “${q}”` : ""}`;
+        <td class="n pxcell" title="${esc(tip)}">${px}</td><td class="n chgcell">${ch}</td>
+        <td class="n hide-sm">${c.facts ? `<span class="tag teal" title="latest period ${esc(c.fin_latest || "")}">${c.facts} figures · to ${esc((c.fin_latest || "").slice(0, 7))}</span>` : c.filings ? `<span class="tag warn">${c.filings} filings located</span>` : '<span class="na">listing only</span>'}</td></tr>`; };
+    const divider = (c) => `<tr class="olddiv"><td colspan="6">${c.change_pct == null ? "No change available: no price yet, or no meaningful previous close" : "Older sessions: not ranked with the latest session's movers"}</td></tr>`;
+    const paintSort = () => {
+      const th = $("#thchg"), s = st.sort;
+      th.setAttribute("aria-sort", s === "change_desc" ? "descending" : s === "change_asc" ? "ascending" : "none");
+      $(".ind", th).textContent = s === "change_desc" ? "▼" : s === "change_asc" ? "▲" : "↕";
+      $$("[data-sortchip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sortchip === s)));
+      $$("#direx button").forEach(x => x.classList.toggle("on", x.dataset.ex === st.ex));
+      $$("#dircov button").forEach(x => x.classList.toggle("on", x.dataset.cov === st.cov));
+      $$("#exsec [data-exf]").forEach(x => x.classList.toggle("on", x.dataset.exf === st.ex));
+    };
+    const load = async (reset, keep) => {
+      if (reset) { off = 0; seenOld = false; seenNone = false; }
+      const limit = keep ? Math.max(80, keep) : 80;
+      const r = await api(`/directory?market=${code}&limit=${limit}&offset=${off}&sort=${st.sort}${st.q ? "&q=" + encodeURIComponent(st.q) : ""}${st.ex ? "&exchange=" + st.ex : ""}${st.cov ? "&coverage=" + st.cov : ""}`);
+      let html = "";
+      for (const c of r.rows) {
+        if (st.sort.startsWith("change")) {
+          if (!seenOld && c.stale && c.change_pct != null) { html += divider(c); seenOld = true; }
+          if (!seenNone && c.change_pct == null) { html += divider(c); seenNone = true; }
+        }
+        html += rowHTML(c);
+      }
+      if (reset) $("#dirbody").innerHTML = html; else $("#dirbody").insertAdjacentHTML("beforeend", html);
+      $("#dircount").textContent = `${r.total.toLocaleString()} companies${st.q ? ` matching “${st.q}”` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
       off += r.rows.length; $("#dirmore").hidden = off >= r.total;
       $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = "#/c/" + tr.dataset.c; });
+      paintSort();
     };
-    let dT; $("#dirq").oninput = (e) => { clearTimeout(dT); dT = setTimeout(() => { q = e.target.value.trim(); load(true); }, 180); };
-    $$("#dircov button").forEach(b => b.onclick = () => { $$("#dircov button").forEach(x => x.classList.toggle("on", x === b)); cov = b.dataset.cov; load(true); });
-    const setEx = (code2) => { ex = code2; $$("#direx button").forEach(x => x.classList.toggle("on", x.dataset.ex === ex)); $$("#exsec [data-exf]").forEach(x => x.classList.toggle("on", x.dataset.exf === ex)); load(true); };
+    const setSort = (s) => { st.sort = s; persist(); load(true); };
+    const setEx = (x) => { st.ex = x; persist(); bar.render(); load(true); };
+    $("#chgsort").onclick = () => setSort(st.sort === "change_desc" ? "change_asc" : st.sort === "change_asc" ? "default" : "change_desc");
+    $$("[data-sortchip]").forEach(b => b.onclick = () => setSort(st.sort === b.dataset.sortchip ? "default" : b.dataset.sortchip));
+    const pop = $("#chgpop"), ib = $("#chginfo");
+    const showPop = (on) => { pop.hidden = !on; ib.setAttribute("aria-expanded", String(on)); if (on) { const r = ib.getBoundingClientRect(), br = $("#dirbox").getBoundingClientRect(); pop.style.top = (r.bottom - br.top + $("#dirbox").scrollTop + 6) + "px"; pop.style.right = "8px"; } };
+    ib.onclick = (e) => { e.stopPropagation(); showPop(pop.hidden); };
+    ib.onkeydown = (e) => { if (e.key === "Escape") showPop(false); };
+    document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target)) showPop(false); });
+    let dT; $("#dirq").oninput = (e) => { clearTimeout(dT); dT = setTimeout(() => { st.q = e.target.value.trim(); load(true); }, 180); };
+    $$("#dircov button").forEach(b => b.onclick = () => { st.cov = b.dataset.cov; load(true); });
     $$("#direx button").forEach(b => b.onclick = () => setEx(b.dataset.ex));
     $$("#exsec [data-exf]").forEach(b => b.onclick = () => { setEx(b.dataset.exf); $("#dirsec").scrollIntoView({ behavior: "smooth", block: "start" }); });
-    goldCard($("#snapgold"), code); fxCard($("#snapfx"), code); ipoCard($("#snapipo"), code);
-    if (params.ex) setTimeout(() => setEx(params.ex), 0);
     $("#dirmore").onclick = () => load(false);
-    if (cov) document.querySelectorAll("#dircov button").forEach(x => x.classList.toggle("on", x.dataset.cov === cov));
-    load(true); newsPanel($("#mnews"), code, 30);
+
+    // ---- live updates: values change in place; rows re-order only when nobody is interacting with the table
+    const interacting = () => $("#dirbox").matches(":hover") || $("#dirsec").contains(document.activeElement) || !pop.hidden;
+    const sync = async () => {
+      let d; try { d = await api(`/market/${code}/quotes${since ? "?since=" + encodeURIComponent(since) : ""}`); } catch { return; }
+      const first = !since; since = d.now;
+      if (!document.querySelector("#iband .ix:focus")) $("#iband").innerHTML = d.indices.filter(i => i.featured).map(ixCard).join("");
+      if (first) return;
+      let changed = 0;
+      for (const q of d.quotes) {
+        const tr = $(`#dirbody tr[data-lid="${q.listing_id}"]`);
+        if (!tr) continue;
+        const tds = tr.children, [px, ch, tip] = quoteCells({ ...q, ticker: true });
+        if (tds[3].innerHTML !== px || tds[4].innerHTML !== ch) { tds[3].innerHTML = px; tds[4].innerHTML = ch; tds[3].title = tip; tr.classList.toggle("stale", !!q.stale); tr.classList.remove("flash"); void tr.offsetWidth; tr.classList.add("flash"); changed++; }
+      }
+      if (changed && st.sort.startsWith("change")) needResort = true;
+    };
+    page.every(() => { if (needResort && !interacting()) { needResort = false; load(true, off); $("#reord").textContent = "Order updated with new prices"; setTimeout(() => { const e = $("#reord"); if (e) e.textContent = ""; }, 4000); } }, 2000);
+    const bar = priceBar($("#pricebar"), code, () => st.ex, () => { sync(); marketCoverage(code); });
+    sync(); page.every(sync, 20000);
+
+    goldCard($("#snapgold"), code); fxCard($("#snapfx"), code); ipoCard($("#snapipo"), code);
+    paintSort(); load(true); newsPanel($("#mnews"), code, 30);
     if (params.sec) setTimeout(() => { const el = document.getElementById(params.sec); if (el) el.scrollIntoView(); }, 1200);
   }
 
@@ -677,7 +855,7 @@
     if (c.period && /^Q to /.test(c.period) && c.prior_period && /^3M /.test(c.prior_period)) c = { ...c, prior_period: qLabel((+c.period_end.slice(0, 4) - 1) + c.period_end.slice(4)) };
     c = { ...c, period: kpiPeriod(c.period) };
     if (c.missing) return `<div class="card kpi kpi-empty" aria-label="${esc(c.label)}: not available"><div class="kpi-top"><span class="k">${esc(c.label)}</span><span class="kpi-per">${esc(per)}</span></div>
-      <div class="v"><span class="kpi-num muted">—</span></div><div class="kpi-chg"><span class="muted">Not in the stored filings for this period</span></div><div class="s">&nbsp;</div></div>`;
+      <div class="v"><span class="kpi-num muted">—</span></div><div class="kpi-chg"><span class="muted">Not in the stored filings for this period</span></div><div class="s"><a href="#" class="kpi-why" onclick="event.preventDefault();window.__openData&&window.__openData('covsec-s')">Why? See coverage ›</a></div></div>`;
     const pct = c.kind === "pct";
     let valueHTML, full;
     if (pct) { valueHTML = `<span class="kpi-num ${c.value < 0 ? "neg" : ""}">${c.value < 0 ? "−" : ""}${fmt.n(Math.abs(c.value), 1)}</span><span class="kpi-unit">%</span>`; full = fmt.n(c.value, 2) + "%"; }
@@ -705,12 +883,14 @@
     const delay = q ? (q.delay || "delayed") : null;
     const desc = iss.description;
     const ds = iss.description_source;
-    const pxBlock = q ? `<div class="kicker">Last stored price · ${esc(l.exchange_short)} ${esc(l.ticker || "")}</div>
-      <div class="px">${fmt.n(q.price)}<small>${esc(q.currency)}</small></div>
-      <div class="pchg">${chgHTML(q.change, q.change_pct)} <span class="small muted" style="font-family:var(--sans)">vs previous close ${q.prev_close != null ? fmt.n(q.prev_close) : "—"}</span></div>
-      <div class="pmeta">Trade date ${fmt.date(q.trade_date)} · observed ${esc(fmt.when(q.obs_time, tz))} · <span class="tag">${esc(delay)}</span> · <a href="${esc(q.source_url || "#")}" target="_blank" rel="noopener">${esc(q.provider)}</a></div>
+    const qtLabel = q ? (q.quote_type === "delayed intraday" ? `Delayed intraday, observed ${fmt.when(q.obs_time, tz)}` : q.obs_inferred ? `Close of ${fmt.date(q.trade_date)} (provider gives the session date only)` : `Session close ${fmt.date(q.trade_date)}, observed ${fmt.when(q.obs_time, tz)}`) : "";
+    const pxBlock = q ? `<div class="kicker">${esc(l.exchange_short)} ${esc(l.ticker || "")} · last price</div>
+      <div class="px">${fmt.n(q.price, decimalsFor(q.price))}<small>${esc(q.currency)}</small></div>
+      <div class="pchg">${q.change_pct != null ? chgHTML(q.change, q.change_pct) : '<span class="muted small">change unavailable (no meaningful previous close)</span>'} <span class="small muted" style="font-family:var(--sans)">vs previous close ${q.prev_close != null ? fmt.n(q.prev_close, decimalsFor(q.prev_close)) : "—"}</span></div>
+      <div class="pmeta"><span class="qtype">${q.stale ? '<span class="tag warn">older session</span>' : ""}${esc(qtLabel)}</span> · ${q.source_url ? `<a href="${esc(q.source_url)}" target="_blank" rel="noopener">${esc(q.provider)}</a>` : esc(q.provider)} · read ${esc(fmt.ago(q.retrieved_at))}</div>
       ${d.market_cap ? `<div class="pmeta">Market cap <b class="num">${fmt.big(d.market_cap.value, d.market_cap.currency)}</b> <span title="${esc(d.market_cap.source || "")}">(${esc(d.market_cap.method)})</span></div>` : ""}` :
-      `<div class="kicker">Price</div><div class="px muted">—</div><div class="pmeta">${d.last_bar ? `Last stored close ${fmt.n(d.last_bar.close)} on ${fmt.date(d.last_bar.d)} (${esc(d.last_bar.provider)})` : "No price retrieved yet - click Extract & Update."}</div>`;
+      `<div class="kicker">Price</div><div class="px muted">—</div><div class="pmeta">${d.last_bar ? `Last stored close ${fmt.n(d.last_bar.close)} on ${fmt.date(d.last_bar.d)} (${esc(d.last_bar.provider)})` : l && l.ticker ? "No price stored yet - refresh the price below." : "No ticker resolved yet - Extract Financials resolves it from the issuer's own pages; prices follow automatically."}</div>`;
+    d.rejected_quotes = d.rejected_quotes.filter(r => !q || !r.trade_date || r.trade_date >= (q.trade_date || ""));   // only rejections that bear on the current price
     const rej = d.rejected_quotes.length ? `<div class="pmeta"><span class="tag warn">validation</span> ${d.rejected_quotes.map(r => `${esc(r.provider)} quote ${fmt.n(r.price)} rejected: ${esc(r.reject_reason)}`).join("; ")}</div>` : "";
     view.innerHTML = `<section class="co-head">${logoHTML(iss)}
       <div class="co-names"><div class="kicker"><a href="#/m/${iss.market}">${MKT[iss.market]}</a>${d.memberships.filter(m => m.last_action !== "remove").map(m => ` · <a href="#/i/${m.index_id}">${esc(m.short)}</a>`).join("")}</div>
@@ -719,26 +899,50 @@
         <div class="co-desc">${desc ? esc(desc.length > 520 ? desc.slice(0, 520).replace(/\s\S*$/, "") + "…" : desc) + (ds ? ` <span class="src">- ${esc(ds.provider === "manual" ? "saved analysis (hand-written)" : ds.label)}${ds.url ? `, <a href="${esc(ds.url)}" target="_blank" rel="noopener">source</a>` : ""}</span>` : "") : `<span class="muted">No business description stored yet.</span>`}</div>
         ${iss.website ? `<div class="small" style="margin-top:6px"><a href="${esc(iss.website.startsWith("http") ? iss.website : "https://" + iss.website)}" target="_blank" rel="noopener">${esc(iss.website)} ↗</a>${iss.employees ? ` · ${iss.employees.toLocaleString()} employees` : ""}${iss.founded ? ` · founded ${esc(iss.founded)}` : ""}</div>` : ""}</div>
       <div class="pricebox">${pxBlock}${rej}
-        <div class="actions"><button class="btn primary" id="xbtn">${running ? '<span class="spin"></span> Extraction running - view progress' : "⟳ Extract &amp; Update"}</button>
-        <button class="btn" id="cmpadd">${cmp.has(id) ? "✓ In comparison" : "+ Compare"}</button></div>
-        <div class="xscope small" title="What Extract & Update should read: the latest annual and interim reports, or every annual and interim report in a range of years">
+        <div class="actions"><button class="btn ghost sm" id="pxbtn" ${l && l.ticker ? "" : "disabled"} title="Refresh this company's price now (prices also refresh automatically)">Refresh price</button>
+          <button class="btn primary" id="xbtn" title="Statements, filings, company profile and leadership${iss.market === "EG" ? ", plus research cross-checks from trusted Arabic and English sources" : ""}. Prices are refreshed separately.">${running ? '<span class="spin"></span> Extraction running - view progress' : "Extract Financials"}</button>
+          <button class="btn" id="cmpadd">${cmp.has(id) ? "✓ In comparison" : "+ Compare"}</button></div>
+        <div class="xscope small" title="What Extract Financials should read: the latest annual and interim reports, or every annual and interim report in a range of years">
           Scope <select id="xscope"><option value="latest">Latest reports</option><option value="range">Historical range…</option></select>
           <span id="xrange" hidden>from <select id="xfrom">${[...Array(12)].map((_, i) => new Date().getFullYear() - i).map(y => `<option ${y === new Date().getFullYear() - 2 ? "selected" : ""}>${y}</option>`).join("")}</select>
           to <select id="xto">${[...Array(12)].map((_, i) => new Date().getFullYear() - i).map(y => `<option>${y}</option>`).join("")}</select></span></div>
-        <div class="tiny muted">${d.plan.filter(p => p.provider && p.stage !== "save").length} sources: ${esc([...new Set(d.plan.filter(p => p.provider).map(p => p.label.split("·").pop().trim()))].slice(0, 5).join(" · "))}</div></div></section>
-      <div id="statussec"><div class="skel" style="width:60%;margin-top:14px"></div></div>
+        <div class="tiny muted" title="${esc([...new Set(d.plan.filter(p => p.provider).map(p => p.label.split("·").pop().trim()))].join("; "))}">Reads ${d.plan.filter(p => p.provider && p.stage !== "save").length} sources: filings, statements, profile and leadership${iss.market === "EG" ? ", plus research cross-checks" : ""}</div></div></section>
+      <nav class="tabs" role="tablist" aria-label="Company sections"><button role="tab" id="tb-over" aria-controls="tab-over" aria-selected="true">Overview</button><button role="tab" id="tb-data" aria-controls="tab-data" aria-selected="false" tabindex="-1">Data &amp; sources<span class="cnt" id="datacnt" hidden></span></button></nav>
+      <div id="tab-over" role="tabpanel" aria-labelledby="tb-over">
       <div class="section" id="kpis"></div>
-      <div class="section"><div class="sh"><h2>Financial coverage</h2><span class="small muted">which statements are stored for each reporting period · open the original filing or the extracted lines</span></div><div id="covsec"><div class="skel" style="width:50%"></div></div></div>
       <div class="section"><div class="sh"><h2>Price history</h2><span class="small muted" id="pxnote"></span></div>
         <div class="chart-bar"><div class="legend" id="pxlegend"></div><div class="seg" id="prng">${["1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"].map(r => `<button class="${r === (params.range || "1Y") ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}</div></div>
         <div class="card card-b"><div id="pchart"></div><div class="small muted" id="pxsrc" style="margin-top:8px"></div></div></div>
-      <div class="section"><div class="sh"><h2>Financial statements</h2><span class="small muted" id="stnote"></span></div><div id="stmts"><div class="skel" style="width:40%"></div></div></div>
+      <div class="section"><div class="sh"><h2>Financial statements</h2><span class="small muted" id="stnote"></span></div><div class="covsum" id="covsum"><span class="muted">Checking coverage…</span></div><div id="stmts"><div class="skel" style="width:40%"></div></div></div>
       <div class="section" id="leadership"><div class="sh"><h2>Leadership</h2><span class="small muted">chair, chief executive, board and executives · sourced; dates as published</span></div><div id="people"></div></div>
+      </div>
+      <div id="tab-data" role="tabpanel" aria-labelledby="tb-data" hidden>
+      <div id="statussec"><div class="skel" style="width:60%;margin-top:14px"></div></div>
+      <div class="section" id="covsec-s"><div class="sh"><h2>Financial coverage</h2><span class="small muted">which statements are stored for each reporting period · open the original filing or the extracted lines · retry an extraction</span></div><div id="covsec"><div class="skel" style="width:50%"></div></div></div>
       <div class="layout2 section"><div><div class="sh"><h2>Filings &amp; documents</h2><span class="small muted">${d.filings.length} on record</span></div><div id="filings"></div></div>
         <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:10px"><h2>Extraction history</h2></div><div id="runs"></div></div></div>
       <div class="section"><div class="sh"><h2>Research &amp; cross-checks</h2><span class="small muted">outside sources · each figure kept with the sentence it came from</span></div><div id="researchsec"></div></div>
       <div class="section"><div class="sh"><h2>Reporting sources</h2><span class="small muted">where statements are discovered · saved with the evidence for the match</span></div><div id="repsrc"></div></div>
-      <div class="section"><div class="sh"><h2>Sources</h2><span class="small muted">every source record behind this page</span></div><div id="srcs"></div></div>`;
+      <div class="section"><div class="sh"><h2>Sources</h2><span class="small muted">every source record behind this page</span></div><div id="srcs"></div></div>
+      </div>`;
+    const tab = (which, focus) => {
+      ["over", "data"].forEach(t => { const on = t === which; $("#tb-" + t).setAttribute("aria-selected", String(on)); $("#tb-" + t).tabIndex = on ? 0 : -1; $("#tab-" + t).hidden = !on; });
+      if (focus) $("#tb-" + which).focus();
+      const u = new URL(location.href); const h = location.hash.replace(/([?&])tab=[^&]*&?/, "$1").replace(/[?&]$/, "");
+      history.replaceState(null, "", u.pathname + h + (which === "data" ? (h.includes("?") ? "&" : "?") + "tab=data" : ""));
+    };
+    $("#tb-over").onclick = () => tab("over"); $("#tb-data").onclick = () => tab("data");
+    $$(".tabs [role=tab]").forEach(b => b.onkeydown = (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); tab(b.id === "tb-over" ? "data" : "over", true); } });
+    window.__openData = (sec) => { tab("data"); if (sec) setTimeout(() => { const el = document.getElementById(sec); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); };
+    const DATA_SECS = ["covsec", "covsec-s", "statussec", "filings", "runs", "researchsec", "repsrc", "srcs"];
+    if (params.tab === "data" || DATA_SECS.includes(params.sec)) tab("data");
+    $("#pxbtn").onclick = async () => {
+      const b = $("#pxbtn"); b.disabled = true; b.innerHTML = '<span class="spin dark"></span> Refreshing…';
+      try { const r = await api(`/company/${id}/prices/refresh`, { method: "POST" });
+        for (let i = 0; i < 30; i++) { await new Promise(res => setTimeout(res, 1500)); const jb = await api(`/prices/job/${r.job_id}`); if (jb.status !== "running") break; }
+        router(true);
+      } catch (e) { b.disabled = false; b.textContent = "Refresh price"; alert(e.message); }
+    };
 
     $("#xscope").onchange = () => { $("#xrange").hidden = $("#xscope").value !== "range"; };
     $("#xbtn").onclick = async () => {
@@ -759,7 +963,7 @@
       <div class="kpis">${slots.concat(extra).map(c => kpiCard(c, per)).join("")}</div>`;
     }).join("") :
       (d.fact_count ? `<div class="empty">${d.fact_count} financial figure${d.fact_count > 1 ? "s are" : " is"} stored, but not the lines key indicators need (revenue and profit for the same period). See <b>Financial coverage</b> below for which statements are complete.</div>` :
-      `<div class="empty">No financial figures are stored for this issuer yet. ${d.plan.some(p => p.stage === "figures" && p.provider) ? "Click <b>Extract &amp; Update</b> to read its statements." : "No repeatable statement source is registered for this issuer - see the extraction plan in the run panel."}</div>`);
+      `<div class="empty">No financial figures are stored for this issuer yet. ${d.plan.some(p => p.stage === "figures" && p.provider) ? "Click <b>Extract Financials</b> to read its statements." : "No repeatable statement source is registered for this issuer - see the extraction plan in the run panel."}</div>`);
     $("#kpis").innerHTML = `<div class="sh"><h2>Key indicators</h2><span class="small muted">${kp.kind === "bank" ? "bank measures" : "operating-company measures"} · select a card to trace it to its filing, page and line</span></div>` + kh;
     $$("#kpis [data-fact]").forEach(c => { const go = () => traceFact(c.dataset.fact); c.onclick = go; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
 
@@ -782,8 +986,17 @@
     if (params.sec) setTimeout(() => { const el = document.getElementById(params.sec); if (el) el.scrollIntoView(); }, 1500);
   }
 
-  async function priceChart(id, range) {
+  async function priceChart(id, range, again) {
     const p = await api(`/company/${id}/prices?range=${range}`);
+    api(`/company/${id}/history`).then(h => {
+      if (!h || again) return;
+      const gap = !h.bars || (h.missing_sessions || 0) > 1;
+      if (!gap) return;
+      api(`/company/${id}/history?queue=1`).then(() => {
+        const n = $("#pxnote"); if (n) n.insertAdjacentHTML("beforeend", ` · <span class="pb-run"><span class="spin dark"></span>${h.bars ? `fetching ${h.missing_sessions} missing session${h.missing_sessions > 1 ? "s" : ""}` : "fetching daily history"}</span>`);
+        setTimeout(() => { if ($("#pchart")) priceChart(id, range, true); }, 9000);
+      });
+    }).catch(() => { });
     const pts = p.bars.map(b => [b.d, b.c]);
     Charts.lineChart($("#pchart"), [{ name: "", points: pts, color: "#15191F", width: 1.6 }], {
       height: 300, fmt: v => fmt.n(v) + " " + p.currency, gaps: p.gaps,
@@ -834,7 +1047,7 @@
     const others = ppl.filter(p => p !== ceo && p !== chair);
     const gs = d.governance;
     const searched = gs ? `<div class="tiny muted" style="margin-top:6px">Last search ${fmt.ago(gs.at)}: ${gs.pages_searched.length} issuer page${gs.pages_searched.length === 1 ? "" : "s"}${gs.annual_report ? `, <a href="${esc(gs.annual_report)}" target="_blank" rel="noopener">annual report</a>` : ", no annual report found"}${gs.press_term ? `, press search “${esc(gs.press_term)}”` : ""}.</div>` : "";
-    $("#people").innerHTML = `<div class="people">${lead.join("") || `<div class="empty">${gs ? "No usable source found in this search for the chair or chief executive." : "No chair or chief executive on record - Extract &amp; Update searches the issuer's governance pages, annual report and appointment announcements."}${searched}</div>`}</div>
+    $("#people").innerHTML = `<div class="people">${lead.join("") || `<div class="empty">${gs ? "No usable source found in this search for the chair or chief executive." : "No chair or chief executive on record - Extract Financials searches the issuer's governance pages, annual report and appointment announcements."}${searched}</div>`}</div>
         ${!chair && ceo ? `<div class="small muted" style="margin-top:8px">Chair not identified in the stored sources.</div>` : ""}
         ${!ceo && chair ? `<div class="small muted" style="margin-top:8px">Chief executive not identified in the stored sources.</div>` : ""}
         ${others.length ? `<table class="tbl small" style="margin-top:12px"><thead><tr><th>Board &amp; executives</th><th>Role</th><th>Since (effective)</th><th>Evidence</th></tr></thead><tbody>${others.map(p => `<tr><td><b>${esc(p.person)}</b></td><td>${esc(p.role)}</td><td>${p.since ? fmt.date(p.since) : '<span class="muted">not stated</span>'}</td><td class="muted">${p.source_url ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.source_label || "source")}</a>` : esc(p.source_label || "")}${p.as_of ? ` · evidence dated ${esc(p.as_of)}` : ""}</td></tr>`).join("")}</tbody></table>` : ""}
@@ -850,7 +1063,7 @@
   async function coverageView(id) {
     const c = await api(`/company/${id}/coverage`);
     const host = $("#covsec");
-    if (!c.periods.length) { host.innerHTML = '<div class="empty">No reporting periods on record yet. <b>Extract &amp; Update</b> looks for the issuer\'s statements.</div>'; return; }
+    if (!c.periods.length) { host.innerHTML = '<div class="empty">No reporting periods on record yet. <b>Extract Financials</b> looks for the issuer\'s statements.</div>'; return; }
     host.innerHTML = `<div class="card" style="overflow:auto"><table class="tbl"><thead><tr><th>Period</th><th>Status</th>${Object.values(STMT).map(s => `<th>${s}</th>`).join("")}<th>Source document</th></tr></thead><tbody>
       ${c.periods.map(p => {
         const f = p.filing, note = f && typeof f.extract_note === "object" ? f.extract_note : null;
@@ -876,12 +1089,12 @@
       <td><span class="tag ${s.status === "verified" ? "ok" : s.status === "user" ? "teal" : s.status === "needs-review" ? "warn" : ""}">${esc(s.status)}</span></td><td class="n">${s.docs_found ?? "—"}</td>
       <td class="small muted">${s.last_verified ? "verified " + fmt.ago(s.last_verified) : s.last_checked ? "checked " + fmt.ago(s.last_checked) : "not yet checked"}${s.last_error ? `<div class="tiny" style="color:var(--loss)">${esc(s.last_error)}</div>` : ""}</td></tr>`).join("");
     host.innerHTML = `${r.configured ? `<div class="note info small" style="margin-bottom:8px">Configured override: <a href="${esc(r.configured.url)}" target="_blank" rel="noopener">${esc(r.configured.label)}</a> (config/issuer-sources.json) - used instead of discovery.</div>` : ""}
-      ${rows ? `<div class="card"><table class="tbl small"><thead><tr><th>Source page</th><th>Status</th><th class="n">Documents</th><th>Checked</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty small">No reporting source saved yet. Extract &amp; Update discovers one from the company's verified website.</div>`}
+      ${rows ? `<div class="card"><table class="tbl small"><thead><tr><th>Source page</th><th>Status</th><th class="n">Documents</th><th>Checked</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty small">No reporting source saved yet. Extract Financials discovers one from the company's verified website.</div>`}
       <form id="srcform" class="row wrap" style="margin-top:10px;gap:8px"><input id="srcurl" type="url" required placeholder="Supply an investor-relations page or report URL (checked first on the next run)" style="flex:1;min-width:280px;padding:8px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--card);font:inherit"><button class="btn sm" type="submit">Save URL</button><span class="small muted" id="srcmsg"></span></form>`;
     $("#srcform").onsubmit = async (e) => {
       e.preventDefault();
       const res = await fetch(`/api/company/${id}/sources`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: $("#srcurl").value }) });
-      $("#srcmsg").textContent = res.ok ? "Saved - click Extract & Update to use it." : "Could not save: " + (await res.text());
+      $("#srcmsg").textContent = res.ok ? "Saved - click Extract Financials to use it." : "Could not save: " + (await res.text());
       if (res.ok) sourcesView(id);
     };
   }
@@ -930,6 +1143,17 @@
         ${cell("Leadership", fr.leadership.people ? `${fr.leadership.people} people on record` : "none on record", fr.leadership.data_date ? `last confirmed ${fmt.ago(fr.leadership.data_date)}` : checks(fr.leadership), stTag(fr.leadership))}
       </div>`;
     $$("[data-retry]", host).forEach(b => b.onclick = () => retryFiling(b.dataset.retry));
+    const cs = $("#covsum");
+    if (cs) {
+      const issues = (g ? 1 : 0) + (fr.financials.last_check_failed ? 1 : 0);
+      cs.innerHTML = `<span>${le.period_end ? `Latest complete statements <b>${per(le.period_end, le.period_end.slice(5) === "12-31" ? 12 : null)}</b>` : `<b>No complete statement extracted yet</b>${s.facts ? ` (${s.facts} figures stored)` : ""}`}</span>
+        ${g ? `<span class="tag warn">newer filing pending: ${per(g.period_end, g.months)}</span>` : ""}
+        ${fr.financials.last_check_failed ? '<span class="tag bad">last extraction failed</span>' : ""}
+        <span class="muted">${fr.financials.last_attempt ? "checked " + fmt.ago(fr.financials.last_attempt) : "never checked"}</span>
+        <a href="#" class="lnk" id="covlink">Coverage details, filings and retries ›</a>`;
+      $("#covlink").onclick = (e) => { e.preventDefault(); window.__openData && window.__openData("covsec-s"); };
+      const b = $("#datacnt"); if (b) { b.hidden = !issues; b.textContent = issues; b.title = `${issues} item${issues === 1 ? "" : "s"} to review`; }
+    }
     const al = s.aliases.find(a => a.kind === "legal") || s.aliases[0];
     if (al && !$(".co-names .ar")) {
       const h1 = $(".co-names h1");
@@ -963,7 +1187,7 @@
       <details><summary><b>Ownership signals</b> · ${own.length}</summary>${own.length ? `<table class="tbl small"><tbody>${own.map(i => `<tr><td>${esc(i.field)}</td><td class="n">${esc(i.value_text)}</td><td class="muted">${esc(i.compare_note || "")}</td><td><a href="${esc(i.source_url)}" target="_blank" rel="noopener">${esc(i.source_name)}</a></td></tr>`).join("")}</tbody></table>` : ""}</details>
       <details><summary><b>Announcements &amp; headlines</b> · ${ann.length}</summary><table class="tbl small"><tbody>${ann.slice(0, 30).map(i => `<tr><td ${hasAr(i.value_text) ? 'dir="rtl" lang="ar"' : ""}><a href="${esc(i.source_url)}" target="_blank" rel="noopener">${esc(i.value_text || "")}</a></td><td class="tiny muted">${esc(i.source_name || "")} · ${esc(String(i.published_at || "").slice(0, 16))}</td><td><span class="tag ${i.status === "lead" ? "" : "teal"}">${i.status === "lead" ? "headline lead" : "article opened"}</span></td></tr>`).join("")}</tbody></table></details>
       ${r.corrections.length ? `<details><summary><b>Corrections log</b> · ${r.corrections.length}</summary><table class="tbl small"><tbody>${r.corrections.map(c => `<tr><td><span class="tag ${c.action === "corrected" ? "copper" : c.action === "retracted" ? "bad" : "warn"}">${esc(c.action)}</span></td><td>${esc(c.metric)} ${esc(c.duration || "")} ${esc(c.period_end || "")}</td><td class="n">${c.old_value != null ? fmt.n(c.old_value, 0) : "—"} → ${c.new_value != null ? fmt.n(c.new_value, 0) : "—"}</td><td class="tiny">${esc(c.reason || "")}</td><td class="tiny muted">${fmt.ago(c.at)}</td></tr>`).join("")}</tbody></table></details>` : ""}` :
-      `<div class="empty small">No outside research stored yet. Extract &amp; Update searches trusted Arabic and English financial sites and data providers.</div>`;
+      `<div class="empty small">No outside research stored yet. Extract Financials searches trusted Arabic and English financial sites and data providers.</div>`;
   }
 
 
@@ -1056,6 +1280,7 @@
     const h = location.hash.slice(1) || "/";
     const [path, qs] = h.split("?");
     const params = Object.fromEntries(new URLSearchParams(qs || ""));
+    page.clear();
     const parts = path.split("/").filter(Boolean);
     $$(".mnav a").forEach(a => a.classList.toggle("on", parts[0] === "m" && a.dataset.m === parts[1]));
     if (!soft) { view.innerHTML = '<div class="skel" style="width:40%;height:28px;margin-bottom:14px"></div><div class="skel" style="width:70%"></div>'; window.scrollTo(0, 0); }
@@ -1107,4 +1332,5 @@
   if (/[?&]about=1/.test(location.hash)) aboutView();
   setInterval(ticker, 60000);
   setInterval(buildCheck, 60000);
+  setInterval(ticker, 60000);   // same stored quotes as the tables and cards
 })();

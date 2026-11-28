@@ -388,6 +388,42 @@ CREATE TABLE IF NOT EXISTS market_job_item (
 );
 CREATE INDEX IF NOT EXISTS ix_job_item_status ON market_job_item(job_id, status, seq);
 
+-- ---------------------------------------------------------------- prices: an independent service (app/prices.py)
+-- the latest accepted observation per listing; replaced only by an observation from the same or a later session
+-- (an older observation never overwrites a newer one unless it is an explicit correction)
+CREATE TABLE IF NOT EXISTS quote_latest (
+  listing_id INTEGER PRIMARY KEY REFERENCES listing(id),
+  quote_id INTEGER REFERENCES quote(id),
+  price REAL NOT NULL,
+  prev_close REAL,                  -- previous trading session's close, same basis as the provider's price
+  change REAL,
+  change_pct REAL,                  -- NULL when no meaningful previous close (missing or zero)
+  currency TEXT,
+  trade_date TEXT,                  -- trading session the price belongs to (exchange local date)
+  obs_time TEXT NOT NULL,           -- source observation time (UTC); see obs_inferred
+  obs_inferred INTEGER NOT NULL DEFAULT 0,   -- 1 = source gave only the session date; time set to the session close
+  quote_type TEXT,                  -- delayed intraday | session close | end-of-day (daily bar) | end-of-day list
+  provider TEXT NOT NULL,
+  retrieved_at TEXT NOT NULL,
+  job_id TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_quote_latest_chg ON quote_latest(change_pct);
+
+CREATE TABLE IF NOT EXISTS price_job (
+  id TEXT PRIMARY KEY,
+  market TEXT NOT NULL,
+  exchange TEXT,                    -- NULL = every exchange of the market
+  trigger TEXT NOT NULL,            -- manual | auto | startup | company
+  status TEXT NOT NULL,             -- running | done | partial | failed
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  listings INTEGER,
+  counts TEXT,                      -- JSON: updated, unchanged, older_ignored, rejected, unresolved, ...
+  providers TEXT,                   -- JSON: per provider requests, ok, failed, seconds
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_price_job ON price_job(market, started_at);
+
 -- ---------------------------------------------------------------- market data independent of company extraction
 -- gold: one row per published (or calculated) observation; basis keeps local dealer quotes, jeweller-group rates and
 -- calculated metal values apart so a percentage change only ever compares like with like
@@ -686,6 +722,16 @@ def migrate(c):
     have = {r[1] for r in c.execute("PRAGMA table_info(market_job)")}
     if have and "events" not in have:
         c.execute("ALTER TABLE market_job ADD COLUMN events TEXT")
+    have = {r[1] for r in c.execute("PRAGMA table_info(quote)")}
+    if "obs_inferred" not in have:
+        c.execute("ALTER TABLE quote ADD COLUMN obs_inferred INTEGER NOT NULL DEFAULT 0")
+    if not c.execute("SELECT 1 FROM quote_latest LIMIT 1").fetchone():
+        # first start with the price service: seed the latest table from stored observations (latest session wins)
+        c.execute("""INSERT OR IGNORE INTO quote_latest(listing_id,quote_id,price,prev_close,change,change_pct,currency,trade_date,obs_time,obs_inferred,quote_type,provider,retrieved_at)
+                     SELECT listing_id,id,price,prev_close,change,CASE WHEN prev_close IS NULL OR prev_close=0 THEN NULL ELSE change_pct END,currency,trade_date,obs_time,0,
+                            CASE WHEN delay LIKE 'end%' THEN 'session close' ELSE 'delayed' END,provider,retrieved_at
+                     FROM (SELECT q.*, ROW_NUMBER() OVER (PARTITION BY listing_id ORDER BY COALESCE(trade_date, substr(obs_time,1,10)) DESC, obs_time DESC, retrieved_at DESC) rn
+                           FROM quote q WHERE accepted=1) WHERE rn=1""")
     have = {r[1] for r in c.execute("PRAGMA table_info(extraction_run)")}
     if "job_id" not in have:
         c.execute("ALTER TABLE extraction_run ADD COLUMN job_id TEXT")

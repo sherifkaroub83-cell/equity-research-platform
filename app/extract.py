@@ -1068,11 +1068,8 @@ def plan_for(iss, lst, rng=None):
     """rng: None = latest annual + interim statements; (from_year, to_year) = every annual and interim period in that range."""
     market = iss["market"]
     from . import registered
+    # prices are not part of financial extraction: the price service (app/prices.py) refreshes them on its own schedule
     plan = [("resolve", "exchange-roster", "Resolve issuer, listing, ticker and currency", None)]
-    for p in providers.for_capability("quote", market):
-        plan.append(("quote", p.id, f"Latest quote · {p.name}", p.homepage))
-    for p in providers.for_capability("history", market):
-        plan.append(("history", p.id, f"Daily price history · {p.name}", p.homepage))
     if market == "US":
         plan.append(("filings", "sec", "Find disclosures · SEC EDGAR filing index", "https://www.sec.gov/edgar"))
         plan.append(("figures", "sec", "Extract figures · SEC XBRL company facts", "https://data.sec.gov/api/xbrl/companyfacts/"))
@@ -1191,20 +1188,8 @@ def _execute(run, issuer_id):
         iss = db.row("SELECT * FROM issuer WHERE id=?", (issuer_id,))
         lst = primary_listing(issuer_id)
         lst = stage_resolve(run, iss, lst)
-        if lst and lst.get("ticker"):
-            stage_quotes(run, iss, lst)
-            stage_history(run, iss, lst)
-        else:
-            for stg in ("quote", "history"):
-                for i, (s, p, _, _) in enumerate(run.plan):
-                    if s == stg:
-                        run.end(i, "skipped", "No resolved ticker - price sources cannot be queried")
-            fresh(iss["id"], "prices", False, False, "check failed", "ticker not resolved")
         run.flush_changes()
-        if lst and lst.get("ticker"):
-            stage_other_listings(run, iss, lst)
-            run.flush_changes()
-        _checkpoint(run, "prices")
+        _checkpoint(run, "identity")
         profiled = False
         if iss["market"] == "US":
             stage_sec(run, iss)
@@ -1260,6 +1245,7 @@ def _execute(run, issuer_id):
         status, text, summary = summarize(run, iss)
         run.end(s, "ok", text)
         run.finish(status, text, summary)
+        _prices_after(issuer_id)
     except Paused as e:
         run.flush_changes()
         con = db.conn()
@@ -1274,6 +1260,18 @@ def _execute(run, issuer_id):
         with _active_lock:
             if _active.get(issuer_id) == run.id:
                 _active.pop(issuer_id, None)
+
+
+def _prices_after(issuer_id):
+    """After financial extraction (a ticker may have been resolved): ask the price service to refresh this issuer's
+    listings in the background. Never part of the run's status, never blocks it."""
+    try:
+        from . import prices
+        ids = [r["id"] for r in db.rows("SELECT id FROM listing WHERE issuer_id=? AND ticker IS NOT NULL", (issuer_id,))]
+        if ids:
+            prices.refresh_listings(ids, "after-extraction")
+    except Exception:
+        traceback.print_exc()
 
 
 def recover_stale_runs():

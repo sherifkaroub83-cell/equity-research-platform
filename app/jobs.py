@@ -32,7 +32,6 @@ DONE_ITEM = ("updated", "unchanged", "partial", "failed", "skipped", "cancelled"
 
 # "missing or outdated", per data domain (the same thresholds the company page uses for current / aging / stale)
 RULES = {
-    "prices": "no stored quote, or the latest quote is more than 4 days old and prices were not checked in the last 24 hours",
     "financials": "no extracted statements; a newer statement filing found but not extracted; the last check failed; "
                   "or the latest period ended more than 200 days ago and no check for new filings ran in the last 7 days",
     "company": "profile never checked or checked more than 90 days ago, or leadership never checked",
@@ -72,11 +71,7 @@ def needs(market, ids):
     for iid in ids:
         why = []
         f = fr.get(iid, {})
-        a = _age_days(q.get(iid))
-        if a is None:
-            why.append("prices: no stored quote")
-        elif a > 4 and not ((_age_days((f.get("prices") or {}).get("last_success")) or 99) < 1):
-            why.append(f"prices: latest quote {a:.0f} days old")
+        # prices are refreshed by the price service, not by financial extraction
         fin = f.get("financials")
         if iid not in pe:
             why.append("financials: none extracted")
@@ -134,7 +129,7 @@ def select(market, selection, exchange=None, q=None, coverage=None):
 
 def preview(market, selection, exchange=None, q=None, coverage=None):
     rows, reasons, inuse, busy = select(market, selection, exchange, q, coverage)
-    by = {"prices": 0, "financials": 0, "company": 0}
+    by = {"financials": 0, "company": 0}
     for iid, why in reasons.items():
         for d in {w.split(":")[0] for w in why}:
             by[d] = by.get(d, 0) + 1

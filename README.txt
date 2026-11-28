@@ -172,3 +172,32 @@ ACTIVATING AN UPDATE WITHOUT INTERRUPTING EXTRACTION
   Test instance: set ERP_PORT=8766 and ERP_EXTRACTION_DISABLED=1 (company/market extraction is refused; jobs can be
   created but no worker starts), point ERP_DB at a database copy, run python -m app --no-auto.
   Tests: python -m unittest tests.test_marketdata -v      Evidence: evidence\2026-11-28-markets\RESULTS.md
+
+PRICES AS AN INDEPENDENT SERVICE, AND THE NOV 2026 REDESIGN (28 Nov 2026)
+  Prices no longer come from financial extraction. app/prices.py refreshes every listing of a market (or one
+  exchange) plus index levels on its own schedule and on "Refresh prices" (market page):
+  * Sources: Yahoo spark, 20 symbols per request, two hosts alternated (Saudi, DFM/Nasdaq Dubai, US; Egypt from
+    Yahoo's dated daily closes because its headline quotes are stale); stockanalysis.com exchange lists, one request
+    per exchange (ADX, and fallback for the others; these give the session date only, marked as inferred).
+    Listings nothing answered are tried one by one afterwards, and roster listings without a ticker are resolved
+    gradually (exact or close name on the exchange list, accepted only when the provider profile shows the ISIN).
+  * Timings measured: Egypt 260 listings ~10 s (13 requests), UAE 174 ~7 s, Saudi 420 ~18 s, USA 4,505 ~155 s
+    (227 requests). Repeated clicks reuse the running job.
+  * Change = (latest price - previous session close) / previous close x 100, on the provider's own price basis;
+    unknown (never zero) without a meaningful previous close. quote_latest keeps one current observation per
+    listing; an older session never overwrites a newer one; a failed request keeps the stored price.
+  * Auto-refresh (setting on the market page): every 10 min while the exchange is open (15 for the USA), every
+    20 min for two hours after the close, every 6 h when closed; stale markets are refreshed after start-up.
+    Exchange hours and weekends: app/tradingcal.py; holidays: config/market-calendar.json (lunar dates approximate).
+  * Price history is backfilled separately (only the missing range, with dividends and splits) when a company's
+    chart has gaps.
+  Financial extraction ("Extract Financials") reads filings, statements, profile and leadership (and research for
+  Egypt) and continues when no price provider or ticker mapping is available; afterwards it asks the price
+  service to refresh that company's listings.
+  Company page: Overview (price, key indicators, chart, statements with a coverage summary, leadership) and
+  "Data & sources" (freshness, financial coverage with saved PDFs, extracted lines and retries, filings,
+  extraction history, research, reporting sources, all source records). Click "Coverage details, filings and
+  retries" next to the statements, or the "Data & sources" tab.
+  Directory: sort by daily change (header or Top gainers / Top losers), over the whole filtered set before paging;
+  older-session and unavailable changes are listed after the current movers. The (i) next to Change explains it.
+  Tests: python -m unittest tests.test_prices -v      Evidence: evidence\2026-11-28-prices\RESULTS.md

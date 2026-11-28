@@ -1,0 +1,51 @@
+{
+  "_note": "Exchange holidays used by the price scheduler and the market-status badge. Weekends and regular hours are in app/tradingcal.py. Islamic holidays follow the lunar calendar: dates marked approximate should be confirmed against the exchange's own announcement and edited here. A missing holiday only means the scheduler checks prices on that day and finds no new session.",
+  "markets": {
+    "US": {
+      "source": "NYSE holiday and early-close schedule 2026",
+      "holidays": [
+        {"date": "2026-01-01", "name": "New Year's Day"}, {"date": "2026-01-19", "name": "Martin Luther King Jr. Day"},
+        {"date": "2026-02-16", "name": "Washington's Birthday"}, {"date": "2026-04-03", "name": "Good Friday"},
+        {"date": "2026-05-25", "name": "Memorial Day"}, {"date": "2026-06-19", "name": "Juneteenth"},
+        {"date": "2026-07-03", "name": "Independence Day (observed)"}, {"date": "2026-09-07", "name": "Labor Day"},
+        {"date": "2026-11-26", "name": "Thanksgiving Day"}, {"date": "2026-12-25", "name": "Christmas Day"},
+        {"date": "2027-01-01", "name": "New Year's Day"}
+      ],
+      "early_close": [{"date": "2026-11-27", "close": "13:00", "name": "Day after Thanksgiving"}, {"date": "2026-12-24", "close": "13:00", "name": "Christmas Eve"}]
+    },
+    "EG": {
+      "source": "Egyptian public holidays; lunar dates approximate",
+      "holidays": [
+        {"date": "2026-01-07", "name": "Coptic Christmas"}, {"date": "2026-01-25", "name": "Revolution Day"},
+        {"date": "2026-03-19", "name": "Eid al-Fitr (approximate)"}, {"date": "2026-03-22", "name": "Eid al-Fitr (approximate)"},
+        {"date": "2026-04-13", "name": "Sham El-Nessim"}, {"date": "2026-04-23", "name": "Sinai Liberation Day (observed)"},
+        {"date": "2026-05-26", "name": "Arafat Day (approximate)"}, {"date": "2026-05-27", "name": "Eid al-Adha (approximate)"},
+        {"date": "2026-05-28", "name": "Eid al-Adha (approximate)"}, {"date": "2026-06-16", "name": "Islamic New Year (approximate)"},
+        {"date": "2026-06-30", "name": "June 30 Revolution"}, {"date": "2026-07-23", "name": "Revolution Day"},
+        {"date": "2026-08-25", "name": "Prophet's Birthday (approximate)"}, {"date": "2026-10-06", "name": "Armed Forces Day"}
+      ]
+    },
+    "SA": {
+      "source": "Saudi Exchange holiday notices; lunar dates approximate",
+      "holidays": [
+        {"date": "2026-02-22", "name": "Founding Day"},
+        {"date": "2026-03-19", "name": "Eid al-Fitr holiday (approximate)"}, {"date": "2026-03-22", "name": "Eid al-Fitr holiday (approximate)"},
+        {"date": "2026-03-23", "name": "Eid al-Fitr holiday (approximate)"}, {"date": "2026-03-24", "name": "Eid al-Fitr holiday (approximate)"},
+        {"date": "2026-05-25", "name": "Eid al-Adha holiday (approximate)"}, {"date": "2026-05-26", "name": "Eid al-Adha holiday (approximate)"},
+        {"date": "2026-05-27", "name": "Eid al-Adha holiday (approximate)"}, {"date": "2026-05-28", "name": "Eid al-Adha holiday (approximate)"},
+        {"date": "2026-09-23", "name": "Saudi National Day"}
+      ]
+    },
+    "AE": {
+      "source": "UAE public holidays (ADX / DFM); lunar dates approximate",
+      "holidays": [
+        {"date": "2026-01-01", "name": "New Year's Day"},
+        {"date": "2026-03-19", "name": "Eid al-Fitr (approximate)"}, {"date": "2026-03-20", "name": "Eid al-Fitr (approximate)"},
+        {"date": "2026-05-26", "name": "Arafat Day (approximate)"}, {"date": "2026-05-27", "name": "Eid al-Adha (approximate)"},
+        {"date": "2026-05-28", "name": "Eid al-Adha (approximate)"}, {"date": "2026-06-16", "name": "Islamic New Year (approximate)"},
+        {"date": "2026-08-25", "name": "Prophet's Birthday (approximate)"}, {"date": "2026-12-01", "name": "Commemoration Day"},
+        {"date": "2026-12-02", "name": "National Day"}, {"date": "2026-12-03", "name": "National Day"}
+      ]
+    }
+  }
+}

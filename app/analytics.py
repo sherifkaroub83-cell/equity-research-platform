@@ -164,8 +164,16 @@ def statements(iid):
 
 
 def latest_quote(listing_id):
-    return db.row("""SELECT q.*, s.url source_url FROM quote q LEFT JOIN source_record s ON s.id=q.source_id
-                     WHERE q.listing_id=? AND q.accepted=1 ORDER BY q.obs_time DESC, q.retrieved_at DESC LIMIT 1""", (listing_id,))
+    """The price service's latest accepted observation for a listing - the same value every page shows."""
+    q = db.row("""SELECT ql.*, ql.quote_type delay, s.url source_url FROM quote_latest ql LEFT JOIN quote q ON q.id=ql.quote_id
+                  LEFT JOIN source_record s ON s.id=q.source_id WHERE ql.listing_id=?""", (listing_id,))
+    if q:
+        from . import tradingcal
+        ex = db.scalar("SELECT exchange_code FROM listing WHERE id=?", (listing_id,))
+        cut = tradingcal.stale_cutoff(ex) if ex in tradingcal.EXCHANGES else None
+        q["stale"] = bool(cut and q["trade_date"] and q["trade_date"] < cut)
+        q["exchange_code"] = ex
+    return q
 
 
 def last_close_from_bars(listing_id):

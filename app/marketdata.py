@@ -36,7 +36,7 @@ PEGS = {  # published reference rates (fixed pegs), shown alongside market obser
     "AED": {"rate": 3.6725, "label": "Official peg - Central Bank of the UAE", "since": "1997", "url": "https://www.centralbank.ae/en/"},
 }
 INTERVALS = {"gold": 30 * 60, "fx": 60 * 60}      # seconds between refreshes of each feed
-STALE = {"gold": 6 * 3600, "fx": 36 * 3600}        # an observation older than this (since its source time) is flagged as stale
+STALE = {"gold": 36 * 3600, "fx": 36 * 3600}       # older than this (since its source time) = stale; dealer boards do not update overnight or at weekends
 PROVIDERS = {
     "isagha": {"name": "iSagha (market.isagha.com)", "url": "https://market.isagha.com/"},
     "edahab": {"name": "eDahab", "url": "https://edahabapp.com/"},

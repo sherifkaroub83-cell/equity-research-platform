@@ -164,6 +164,9 @@ def main():
     if "--no-feeds" not in sys.argv:
         from . import marketdata
         marketdata.start_background()      # gold, FX and IPOs: own schedule, independent of the extraction queue
+    if "--no-prices" not in sys.argv:
+        from . import prices
+        prices.start_background()          # quotes and index levels: own schedule, independent of financial extraction
         threading.Thread(target=_uae_roster, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()

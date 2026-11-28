@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, extract, ipos, jobs, marketdata, markets, providers, uae
+from . import analytics, db, extract, ipos, jobs, marketdata, markets, prices, providers, tradingcal, uae
 from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
@@ -83,9 +83,15 @@ def index_card(r, spark=90):
                     FROM index_level WHERE index_id=?) WHERE rn=1 ORDER BY d DESC LIMIT ?""", (r["id"], spark))
     hist = db.row("SELECT MIN(d) first, MAX(d) last, COUNT(DISTINCT d) n FROM index_level WHERE index_id=?", (r["id"],))
     mem = db.row("SELECT COUNT(*) n, MAX(effective_date) last FROM membership_event WHERE index_id=?", (r["id"],))
+    pts = [[x["d"], x["close"]] for x in reversed(lv)]
+    # card sparkline: one calendar month of daily closes, with its own change so it is never confused with the day's
+    m1 = [p for p in pts if pts and p[0] >= (date.fromisoformat(pts[-1][0]) - timedelta(days=31)).isoformat()]
+    spark1m = {"points": m1, "from": m1[0][0], "to": m1[-1][0], "pct": (m1[-1][1] / m1[0][1] - 1) * 100 if m1[0][1] else None} if len(m1) >= 5 else None
+    ex = r["exchange_code"] or tradingcal.MARKET_MAIN.get(r["market"])
     return {**{k: r[k] for k in ("id", "market", "name", "short", "exchange_code", "index_provider", "weighting", "description", "methodology_url", "nominal_constituents", "currency", "featured")},
             "exchange": db.row("SELECT code, name, short FROM exchange WHERE code=?", (r["exchange_code"],)) if r["exchange_code"] else None,
-            "latest": index_latest(r["id"]), "spark": [[x["d"], x["close"]] for x in reversed(lv)], "history": hist, "membership": mem, "symbols": syms}
+            "latest": index_latest(r["id"]), "spark": pts, "spark1m": spark1m, "history": hist, "membership": mem, "symbols": syms,
+            "market_status": tradingcal.status(ex) if ex in tradingcal.EXCHANGES else None}
 
 
 def company_row(r):
@@ -152,20 +158,38 @@ def dir_where(market=None, q=None, exchange=None, coverage=None):
     return " AND ".join(where), args
 
 
-def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None):
+def stale_case():
+    """SQL: the session date before which a listing's quote is stale, per exchange (see tradingcal.stale_cutoff)."""
+    cuts = {e: tradingcal.stale_cutoff(e) for e in tradingcal.EXCHANGES}
+    return "CASE l.exchange_code " + " ".join(f"WHEN '{e}' THEN '{c}'" for e, c in cuts.items() if c) + " ELSE '0000' END"
+
+
+DIR_SORTS = {
+    # change: current quotes with a known change first, then stale quotes (older session), then no change / no price;
+    # ties broken by name and id so pages never repeat or skip a row
+    "change_desc": "(ql.change_pct IS NULL), stale, ql.change_pct DESC, i.name, i.id",
+    "change_asc": "(ql.change_pct IS NULL), stale, ql.change_pct ASC, i.name, i.id",
+    "name": "i.name, i.id",
+    "price_desc": "(ql.price IS NULL), ql.price DESC, i.name, i.id",
+    "default": "(facts>0) DESC, (ql.price IS NOT NULL) DESC, i.name, i.id",
+}
+
+
+def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None, sort=None):
     w, args = dir_where(market, q, exchange, coverage)
     total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
-    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.currency,
+    order = DIR_SORTS.get(sort or "default", DIR_SORTS["default"])
+    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code,
+                       COALESCE(ql.currency, l.currency) currency,
                        (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
                        (SELECT COUNT(*) FROM filing fl WHERE fl.issuer_id=i.id) filings,
                        (SELECT MAX(f.period_end) FROM fin_fact f WHERE f.issuer_id=i.id) fin_latest,
-                       (SELECT q.price FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) price,
-                       (SELECT q.change_pct FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) change_pct,
-                       (SELECT q.trade_date FROM quote q WHERE q.listing_id=l.id AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1) trade_date,
+                       ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred, ql.quote_type, ql.provider, ql.retrieved_at,
+                       CASE WHEN ql.trade_date IS NULL THEN 0 WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale,
                        (i.logo IS NOT NULL) has_logo
-                       FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w} GROUP BY i.id
-                       ORDER BY (facts>0) DESC, (price IS NOT NULL) DESC, i.name LIMIT ? OFFSET ?""", args + [limit, offset])
-    return {"total": total, "rows": rows}
+                       FROM issuer i JOIN listing l ON l.issuer_id=i.id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
+                       WHERE {w} GROUP BY i.id ORDER BY {order} LIMIT ? OFFSET ?""", args + [limit, offset])
+    return {"total": total, "rows": rows, "sort": sort if sort in DIR_SORTS else "default"}
 
 
 # ---------------------------------------------------------------- API
@@ -246,9 +270,65 @@ def api_md_refresh(feed: str):
     return j(marketdata.refresh(feed))
 
 
+# ---------------------------------------------------------------- prices (independent service)
+@app.get("/api/market/{code}/prices")
+def api_prices_state(code: str):
+    return j(prices.market_state(_market(code)))
+
+
+@app.post("/api/market/{code}/prices/refresh")
+def api_prices_refresh(code: str, exchange: str = None):
+    code = _market(code)
+    if exchange and not exchange.startswith(code + "-"):
+        raise HTTPException(400, "exchange outside this market")
+    jid, new = prices.start(code, exchange or None, "manual")
+    return j({"job_id": jid, "new": new, "job": prices.job(jid)})
+
+
+@app.get("/api/prices/job/{jid}")
+def api_price_job(jid: str):
+    jb = prices.job(jid)
+    if not jb:
+        raise HTTPException(404)
+    return j(jb)
+
+
+@app.post("/api/prices/settings")
+async def api_price_settings(request: Request):
+    b = await request.json()
+    return j(prices.set_settings(auto=b.get("auto"), open_minutes=b.get("open_minutes")))
+
+
+@app.get("/api/market/{code}/quotes")
+def api_market_quotes(code: str, since: str = None):
+    """Quotes updated since a time, for in-place updates of visible tables and cards (no page reload)."""
+    code = _market(code)
+    rows = db.rows(f"""SELECT l.id listing_id, l.issuer_id, ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred,
+                       ql.quote_type, ql.provider, ql.retrieved_at, ql.currency, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale
+                       FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE substr(l.exchange_code,1,2)=? AND ql.retrieved_at > ?""", (code, since or "0000"))
+    idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
+    return j({"now": db.now_iso(), "quotes": rows, "indices": idx})
+
+
+@app.post("/api/company/{iid}/prices/refresh")
+def api_company_prices(iid: str):
+    ids = [r["id"] for r in db.rows("SELECT id FROM listing WHERE issuer_id=? AND ticker IS NOT NULL", (iid,))]
+    if not ids:
+        raise HTTPException(409, "No resolved ticker for this company yet - Extract Financials resolves it from the issuer's own pages")
+    return j({"job_id": prices.refresh_listings(ids, "company")})
+
+
+@app.get("/api/company/{iid}/history")
+def api_history_status(iid: str, queue: int = 0):
+    lst = extract.primary_listing(iid)
+    if not lst:
+        raise HTTPException(404)
+    return j(prices.queue_history(lst["id"]) if queue else prices.history_status(lst["id"]))
+
+
 @app.get("/api/directory")
-def api_directory(market: str = None, q: str = None, limit: int = 60, offset: int = 0, exchange: str = None, coverage: str = None):
-    return j(directory(market and market.upper(), q, min(limit, 500), offset, exchange, coverage))
+def api_directory(market: str = None, q: str = None, limit: int = 60, offset: int = 0, exchange: str = None, coverage: str = None, sort: str = None):
+    return j(directory(market and market.upper(), q, min(limit, 500), offset, exchange, coverage, sort))
 
 
 @app.get("/api/search")
@@ -708,7 +788,7 @@ def api_company_status(iid: str):
     people = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM person_role WHERE issuer_id=?", (iid,))
     owners = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM ownership WHERE issuer_id=?", (iid,))
     own_research = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM research_item WHERE issuer_id=? AND topic='ownership'", (iid,))
-    q = db.row("""SELECT q.trade_date, q.obs_time, q.retrieved_at FROM quote q JOIN listing l ON l.id=q.listing_id WHERE l.issuer_id=? AND q.accepted=1 ORDER BY q.obs_time DESC LIMIT 1""", (iid,))
+    q = db.row("""SELECT ql.trade_date, ql.obs_time, ql.retrieved_at FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE l.issuer_id=? ORDER BY l.is_primary DESC, ql.trade_date DESC LIMIT 1""", (iid,))
     reviewed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='reviewed'", (iid,))
     disputed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='disputed'", (iid,))
     alias = db.rows("SELECT alias, kind, lang, evidence FROM issuer_alias WHERE issuer_id=? AND status='verified' ORDER BY kind='legal' DESC", (iid,))
@@ -793,9 +873,14 @@ def api_ticker():
         q = index_latest(r["id"])
         if q:
             items.append({"kind": "index", "id": r["id"], "symbol": r["short"], "market": r["market"], "value": q["value"], "change": q.get("change"), "change_pct": q.get("change_pct"), "obs_time": q["obs_time"], "provider": q["provider"]})
-    for r in db.rows("""SELECT i.id, i.market, l.ticker, q.price, q.change, q.change_pct, q.obs_time, q.trade_date, q.provider, q.currency FROM quote q JOIN listing l ON l.id=q.listing_id JOIN issuer i ON i.id=l.issuer_id
-                        WHERE q.accepted=1 AND q.id IN (SELECT MAX(id) FROM quote WHERE accepted=1 GROUP BY listing_id) ORDER BY i.market, l.ticker LIMIT 40"""):
-        items.append({"kind": "stock", "id": r["id"], "symbol": r["ticker"], "market": r["market"], "value": r["price"], "change": r["change"], "change_pct": r["change_pct"], "obs_time": r["obs_time"], "provider": r["provider"], "currency": r["currency"]})
+    # the same stored observations as the directory and company pages: current quotes of companies with financials
+    for r in db.rows(f"""SELECT * FROM (SELECT i.id, i.market, l.ticker, ql.price value, ql.change, ql.change_pct, ql.obs_time, ql.trade_date, ql.provider, ql.currency,
+                         ROW_NUMBER() OVER (PARTITION BY i.market ORDER BY l.ticker) rn
+                         FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id JOIN issuer i ON i.id=l.issuer_id
+                         WHERE l.is_primary=1 AND ql.trade_date >= {stale_case()} AND EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id))
+                         WHERE rn<=12 ORDER BY market='EG' DESC, market, ticker"""):
+        items.append({"kind": "stock", "id": r["id"], "symbol": r["ticker"], "market": r["market"], "value": r["value"], "change": r["change"], "change_pct": r["change_pct"],
+                      "obs_time": r["obs_time"], "trade_date": r["trade_date"], "provider": r["provider"], "currency": r["currency"]})
     return j(items)
 
 
