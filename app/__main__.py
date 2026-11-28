@@ -167,6 +167,9 @@ def main():
     if "--no-prices" not in sys.argv:
         from . import prices
         prices.start_background()          # quotes and index levels: own schedule, independent of financial extraction
+    if "--no-rosters" not in sys.argv:
+        from . import rosters
+        rosters.start_background()         # weekly company-list reconciliation, separate from prices and extraction
         threading.Thread(target=_uae_roster, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()

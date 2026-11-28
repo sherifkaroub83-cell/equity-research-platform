@@ -77,8 +77,8 @@ class Store(unittest.TestCase):
         db.init()
         providers.load_all()
         con = db.conn()
-        con.execute("INSERT INTO market(code,name,currency,timezone) VALUES('US','USA','USD','America/New_York')")
-        con.execute("INSERT INTO exchange(code,market,name,short) VALUES('US-NYSE','US','NYSE','NYSE')")
+        con.execute("INSERT OR IGNORE INTO market(code,name,currency,timezone) VALUES('US','USA','USD','America/New_York')")
+        con.execute("INSERT OR IGNORE INTO exchange(code,market,name,short) VALUES('US-NYSE','US','NYSE','NYSE')")
         t = db.now_iso()
         for i, (tk, nm) in enumerate([("AAA", "Alpha"), ("BBB", "Beta"), ("CCC", "Gamma"), ("DDD", "Delta"), ("EEE", "Epsilon")], 1):
             con.execute("INSERT INTO issuer(id,market,name,kind,created_at,updated_at) VALUES(?,?,?,'operating',?,?)", (f"US-{tk}", "US", nm, t, t))

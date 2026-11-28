@@ -388,6 +388,35 @@ CREATE TABLE IF NOT EXISTS market_job_item (
 );
 CREATE INDEX IF NOT EXISTS ix_job_item_status ON market_job_item(job_id, status, seq);
 
+-- ---------------------------------------------------------------- listed-company directories (app/rosters.py)
+-- every row of every roster source, classified; equity rows are linked to a listing. Nothing here is deleted: a row
+-- missing from a later download only has an older last_seen.
+CREATE TABLE IF NOT EXISTS roster_entry (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL,             -- nasdaqtrader | egx-page | saudi-exchange | dfm | stockanalysis | twelvedata | sec
+  exchange_code TEXT NOT NULL,
+  segment TEXT,
+  source_key TEXT NOT NULL,         -- the source's own identifier for the row (symbol, ISIN)
+  ticker TEXT, isin TEXT, name TEXT, name_ar TEXT,
+  instrument TEXT NOT NULL,         -- equity | equity-class | depositary-receipt | preferred | etf | fund | reit | warrant | right | unit | debt | test | other
+  source_status TEXT,               -- active | inactive (as the source states it) | NULL when the source gives none
+  listing_id INTEGER,
+  first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+  check_id INTEGER,
+  raw TEXT,
+  UNIQUE (source, exchange_code, source_key)
+);
+CREATE INDEX IF NOT EXISTS ix_roster_entry_ex ON roster_entry(exchange_code, instrument);
+CREATE TABLE IF NOT EXISTS roster_check (
+  id INTEGER PRIMARY KEY,
+  market TEXT NOT NULL,
+  exchange_code TEXT,
+  trigger TEXT NOT NULL,
+  started_at TEXT NOT NULL, finished_at TEXT,
+  ok INTEGER,
+  report TEXT                       -- JSON: per source rows / errors, added, updated, status changes, unmatched, missing
+);
+
 -- ---------------------------------------------------------------- prices: an independent service (app/prices.py)
 -- the latest accepted observation per listing; replaced only by an observation from the same or a later session
 -- (an older observation never overwrites a newer one unless it is an explicit correction)
@@ -685,8 +714,22 @@ def now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+_AR_MAP = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي", "ـ": None})
+
+
+def norm_search(s):
+    """Search key: lower case, Arabic letter variants folded (أ/إ/آ -> ا, ة -> ه, ى -> ي), diacritics and tatweel removed,
+    punctuation to spaces. Used for names, aliases, tickers and the query alike."""
+    import re as _re
+    if not s:
+        return ""
+    s = _re.sub(r"[ً-ٰٟ]", "", str(s)).translate(_AR_MAP).lower()
+    return " " + " ".join(_re.sub(r"[^\w؀-ۿ]+", " ", s).split()) + " "
+
+
 def connect():
     con = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+    con.create_function("snorm", 1, norm_search, deterministic=True)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
     con.execute("PRAGMA busy_timeout=30000")
@@ -706,6 +749,8 @@ def init():
     c = connect()
     c.executescript(SCHEMA)
     migrate(c)
+    from . import refdata
+    refdata.seed(c)                       # markets, exchanges, indices: idempotent upsert, so new venues appear on upgrade
     c.commit()
     c.close()
 
@@ -722,6 +767,10 @@ def migrate(c):
     have = {r[1] for r in c.execute("PRAGMA table_info(market_job)")}
     if have and "events" not in have:
         c.execute("ALTER TABLE market_job ADD COLUMN events TEXT")
+    have = {r[1] for r in c.execute("PRAGMA table_info(listing)")}
+    for k in ("segment", "status_note", "status_at"):
+        if k not in have:
+            c.execute(f"ALTER TABLE listing ADD COLUMN {k} TEXT")
     have = {r[1] for r in c.execute("PRAGMA table_info(quote)")}
     if "obs_inferred" not in have:
         c.execute("ALTER TABLE quote ADD COLUMN obs_inferred INTEGER NOT NULL DEFAULT 0")

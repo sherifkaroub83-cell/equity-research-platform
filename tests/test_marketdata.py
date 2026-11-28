@@ -32,9 +32,9 @@ class TempDB(unittest.TestCase):
         db.init()
         con = db.conn()
         for m in (("EG", "Egypt", "EGP", "Africa/Cairo"), ("AE", "UAE", "AED", "Asia/Dubai")):
-            con.execute("INSERT INTO market(code,name,currency,timezone) VALUES(?,?,?,?)", m)
+            con.execute("INSERT OR IGNORE INTO market(code,name,currency,timezone) VALUES(?,?,?,?)", m)
         for e in (("EG-EGX", "EG", "EGX"), ("AE-ADX", "AE", "ADX"), ("AE-DFM", "AE", "DFM")):
-            con.execute("INSERT INTO exchange(code,market,name,short) VALUES(?,?,?,?)", (e[0], e[1], e[2], e[2]))
+            con.execute("INSERT OR IGNORE INTO exchange(code,market,name,short) VALUES(?,?,?,?)", (e[0], e[1], e[2], e[2]))
         t = db.now_iso()
         for iid, mk, name in (("EG-ORAS", "EG", "Orascom Construction PLC"), ("AE-EMAAR", "AE", "Emaar Properties PJSC")):
             con.execute("INSERT INTO issuer(id,market,name,kind,created_at,updated_at) VALUES(?,?,?,'operating',?,?)", (iid, mk, name, t, t))

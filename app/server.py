@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, extract, ipos, jobs, marketdata, markets, prices, providers, tradingcal, uae
+from . import analytics, db, extract, ipos, jobs, marketdata, markets, prices, providers, rosters, tradingcal, uae
 from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
@@ -135,7 +135,7 @@ def exchanges(code):
     return ex
 
 
-def dir_where(market=None, q=None, exchange=None, coverage=None):
+def dir_where(market=None, q=None, exchange=None, coverage=None, segment=None):
     """The directory's filter, shared with market jobs so 'companies matching the current filters' is the same list."""
     # a listing counts in a market or exchange view when it is the issuer's main share line there, or a cross-listing
     # of an issuer from another market (Orascom Construction on ADX): one row per issuer, financials shared
@@ -153,8 +153,14 @@ def dir_where(market=None, q=None, exchange=None, coverage=None):
         where.append(f"l.id=(SELECT l2.id FROM listing l2 WHERE l2.issuer_id=i.id AND substr(l2.exchange_code,1,2)=? AND (l2.is_primary=1 OR i.market<>substr(l2.exchange_code,1,2)) ORDER BY l2.is_primary DESC, l2.id LIMIT 1)")
         args.append(market)
     if q:
-        where.append("(i.name LIKE ? OR i.name_ar LIKE ? OR l.ticker LIKE ? OR l.isin LIKE ? OR i.legal_name LIKE ?)")
-        args += [f"%{q}%", f"%{q}%", f"{q}%", f"{q}%", f"%{q}%"]
+        nq = db.norm_search(q).strip()
+        where.append("""(snorm(i.name) LIKE ? OR snorm(i.name_ar) LIKE ? OR snorm(i.legal_name) LIKE ?
+                         OR EXISTS (SELECT 1 FROM listing lx WHERE lx.issuer_id=i.id AND (UPPER(lx.ticker) LIKE UPPER(?) OR UPPER(lx.isin) LIKE UPPER(?)))
+                         OR EXISTS (SELECT 1 FROM issuer_alias a WHERE a.issuer_id=i.id AND snorm(a.alias) LIKE ?))""")
+        args += [f"%{nq}%", f"%{nq}%", f"%{nq}%", f"{q.strip()}%", f"{q.strip()}%", f"%{nq}%"]
+    if segment:
+        where.append("l.segment=?")
+        args.append(segment)
     return " AND ".join(where), args
 
 
@@ -175,11 +181,11 @@ DIR_SORTS = {
 }
 
 
-def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None, sort=None):
-    w, args = dir_where(market, q, exchange, coverage)
+def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None, sort=None, segment=None):
+    w, args = dir_where(market, q, exchange, coverage, segment)
     total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
     order = DIR_SORTS.get(sort or "default", DIR_SORTS["default"])
-    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code,
+    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.segment, l.status listing_status, l.status_note,
                        COALESCE(ql.currency, l.currency) currency,
                        (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
                        (SELECT COUNT(*) FROM filing fl WHERE fl.issuer_id=i.id) filings,
@@ -326,14 +332,68 @@ def api_history_status(iid: str, queue: int = 0):
     return j(prices.queue_history(lst["id"]) if queue else prices.history_status(lst["id"]))
 
 
+# ---------------------------------------------------------------- company lists (directory reconciliation)
+UNIVERSE = {
+    "EG": "Companies listed on the Egyptian Exchange: main market (official EGX list) and SMEs market (Nile) where verified. Ordinary shares, USD trading lines and preferred lines are listings of the same company.",
+    "SA": "Companies listed on the Saudi Exchange: Main Market and Nomu - Parallel Market (official Saudi Exchange list).",
+    "AE": "Companies listed on ADX, DFM and Nasdaq Dubai. DFM and Nasdaq Dubai from DFM's official directory; ADX from third-party lists (its own list is token-protected).",
+    "US": "Companies with a primary listing on Nasdaq (Global Select, Global Market, Capital Market), NYSE, NYSE American, NYSE Arca, Cboe BZX and IEX (official NasdaqTrader directory), including depositary receipts and limited partnerships. Each company is shown once; other share classes are listings of the same company.",
+}
+NOT_COMPANIES = "Funds, ETFs, REITs (as funds), preferred shares, rights, warrants, units, bonds and sukuk are counted as instruments, not shown as companies."
+
+
+@app.get("/api/market/{code}/roster")
+def api_roster(code: str):
+    code = _market(code)
+    st = rosters.status(code)
+    return j({**st, "counts": rosters.counts(code), "universe": UNIVERSE[code], "not_companies": NOT_COMPANIES,
+              "segments": db.rows("""SELECT l.exchange_code, COALESCE(l.segment,'') segment, COUNT(DISTINCT l.issuer_id) n FROM listing l JOIN issuer i ON i.id=l.issuer_id
+                                     WHERE substr(l.exchange_code,1,2)=? AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2)) GROUP BY 1,2 ORDER BY 1,3 DESC""", (code,))})
+
+
+@app.post("/api/market/{code}/roster/refresh")
+def api_roster_refresh(code: str):
+    return j(rosters.start(_market(code), "manual"))
+
+
+@app.get("/api/roster/check/{cid}")
+def api_roster_check(cid: int):
+    r = db.row("SELECT * FROM roster_check WHERE id=?", (cid,))
+    if not r:
+        raise HTTPException(404)
+    r["report"] = json.loads(r["report"] or "{}")
+    return j(r)
+
+
 @app.get("/api/directory")
-def api_directory(market: str = None, q: str = None, limit: int = 60, offset: int = 0, exchange: str = None, coverage: str = None, sort: str = None):
-    return j(directory(market and market.upper(), q, min(limit, 500), offset, exchange, coverage, sort))
+def api_directory(market: str = None, q: str = None, limit: int = 60, offset: int = 0, exchange: str = None, coverage: str = None, sort: str = None, segment: str = None):
+    return j(directory(market and market.upper(), q, min(limit, 500), offset, exchange, coverage, sort, segment))
+
+
+def search_companies(q, market=None, limit=12):
+    q = (q or "").strip()
+    nq = db.norm_search(q).strip()
+    if not nq:
+        return []
+    a = {"q": q.upper(), "qp": q.upper() + "%", "pre": f" {nq}%", "word": f"% {nq}%", "any": f"%{nq}%", "mk": (market or "").upper(), "lim": limit}
+    return db.rows("""SELECT i.id, i.name, i.name_ar, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.segment, l.status listing_status,
+                       (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
+                       (SELECT a2.alias FROM issuer_alias a2 WHERE a2.issuer_id=i.id AND snorm(a2.alias) LIKE :any LIMIT 1) matched_alias,
+                       MIN(CASE WHEN UPPER(lx.ticker)=:q OR UPPER(lx.isin)=:q THEN 0
+                                WHEN snorm(i.name) LIKE :pre OR snorm(i.name_ar) LIKE :pre THEN 1
+                                WHEN snorm(i.name) LIKE :word OR snorm(i.name_ar) LIKE :word OR UPPER(lx.ticker) LIKE :qp THEN 2
+                                WHEN EXISTS (SELECT 1 FROM issuer_alias a WHERE a.issuer_id=i.id AND snorm(a.alias) LIKE :word) THEN 2
+                                ELSE 3 END) rnk
+                       FROM issuer i JOIN listing l ON l.issuer_id=i.id AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2))
+                       JOIN listing lx ON lx.issuer_id=i.id
+                       WHERE UPPER(lx.ticker) LIKE :qp OR UPPER(lx.isin)=:q OR snorm(i.name) LIKE :any OR snorm(i.name_ar) LIKE :any OR snorm(i.legal_name) LIKE :any
+                          OR EXISTS (SELECT 1 FROM issuer_alias a WHERE a.issuer_id=i.id AND snorm(a.alias) LIKE :any)
+                       GROUP BY i.id ORDER BY rnk, (i.market=:mk) DESC, (facts>0) DESC, i.name LIMIT :lim""", a)
 
 
 @app.get("/api/search")
-def api_search(q: str):
-    d = directory(None, q, 12)
+def api_search(q: str, market: str = None):
+    d = {"rows": search_companies(q, market)}
     idx = db.rows("SELECT id, name, short, market FROM stock_index WHERE name LIKE ? OR short LIKE ? OR id LIKE ? LIMIT 6", (f"%{q}%", f"%{q}%", f"%{q}%"))
     return j({"companies": d["rows"], "indices": idx})
 

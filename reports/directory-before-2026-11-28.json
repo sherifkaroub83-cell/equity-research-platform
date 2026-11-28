@@ -1,0 +1,74 @@
+{
+ "AE-ADX": {
+  "listings": 102,
+  "primary": 101,
+  "visible_issuers": 102,
+  "issuers": 102,
+  "no_ticker": 0,
+  "with_arabic": 0
+ },
+ "AE-DFM": {
+  "listings": 66,
+  "primary": 66,
+  "visible_issuers": 66,
+  "issuers": 66,
+  "no_ticker": 0,
+  "with_arabic": 66
+ },
+ "AE-NASDAQDUBAI": {
+  "listings": 6,
+  "primary": 6,
+  "visible_issuers": 6,
+  "issuers": 6,
+  "no_ticker": 0,
+  "with_arabic": 6
+ },
+ "EG-EGX": {
+  "listings": 260,
+  "primary": 260,
+  "visible_issuers": 260,
+  "issuers": 260,
+  "no_ticker": 109,
+  "with_arabic": 0
+ },
+ "SA-MAIN": {
+  "listings": 274,
+  "primary": 274,
+  "visible_issuers": 274,
+  "issuers": 274,
+  "no_ticker": 0,
+  "with_arabic": 274
+ },
+ "SA-NOMU": {
+  "listings": 146,
+  "primary": 146,
+  "visible_issuers": 146,
+  "issuers": 146,
+  "no_ticker": 0,
+  "with_arabic": 146
+ },
+ "US-NASDAQ": {
+  "listings": 3396,
+  "primary": 2659,
+  "visible_issuers": 2651,
+  "issuers": 3372,
+  "no_ticker": 0,
+  "with_arabic": 0
+ },
+ "US-NYSE": {
+  "listings": 1925,
+  "primary": 1635,
+  "visible_issuers": 1618,
+  "issuers": 1898,
+  "no_ticker": 0,
+  "with_arabic": 0
+ },
+ "US-NYSEAMERICAN": {
+  "listings": 240,
+  "primary": 211,
+  "visible_issuers": 211,
+  "issuers": 240,
+  "no_ticker": 0,
+  "with_arabic": 0
+ }
+}

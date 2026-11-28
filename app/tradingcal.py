@@ -22,6 +22,10 @@ EXCHANGES = {
     "US-NYSE": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
     "US-NASDAQ": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
     "US-NYSEAMERICAN": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
+    "US-NYSEARCA": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
+    "US-CBOE": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
+    "US-IEX": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
+    "US-TXSE": ("America/New_York", (0, 1, 2, 3, 4), time(9, 30), time(16, 0)),
 }
 MARKET_MAIN = {"EG": "EG-EGX", "SA": "SA-MAIN", "AE": "AE-DFM", "US": "US-NYSE"}
 _cfg = None

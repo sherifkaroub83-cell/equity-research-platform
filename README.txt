@@ -201,3 +201,20 @@ PRICES AS AN INDEPENDENT SERVICE, AND THE NOV 2026 REDESIGN (28 Nov 2026)
   Directory: sort by daily change (header or Top gainers / Top losers), over the whole filtered set before paging;
   older-session and unavailable changes are listed after the current movers. The (i) next to Change explains it.
   Tests: python -m unittest tests.test_prices -v      Evidence: evidence\2026-11-28-prices\RESULTS.md
+
+COMPANY LISTS: COMPLETE DIRECTORIES AND SEARCH (28 Nov 2026)
+  "Refresh company list" (market page, Company list panel) downloads each exchange's list and reconciles it with
+  the directory; it also runs weekly on its own. Prices and financial extraction are not touched.
+  Sources: US - NasdaqTrader symbol directory (official; Nasdaq, NYSE, NYSE American, NYSE Arca, Cboe BZX, IEX)
+  plus SEC company_tickers_exchange.json (issuer CIK; TXSE venue). Egypt - EGX listed-stocks page saved into
+  data\inbox (official) and an EGX SMEs page when one is saved there as EGX-SME-<date>.html; Twelve Data and
+  stockanalysis.com reference lists. Saudi - Saudi Exchange securities list saved into data\inbox (official).
+  UAE - DFM's directory service (official, includes Nasdaq Dubai); ADX from stockanalysis.com and Twelve Data.
+  Rules: match on ISIN, else ticker on the venue (US: and CIK); a company the official list lacks is added only
+  when two independent current sources agree (one third-party list can carry delisted securities, e.g. Ezz Steel);
+  nothing is deleted, a missing row is reported, status changes only on the source's own flag; every issuer has
+  one primary listing (its main share class) - this made 1,070 US companies with Class A/B shares visible.
+  config\identity-verified.json holds hand-checked identities (ticker, Arabic name, segment, sources).
+  Search covers English and Arabic names (letter variants folded), aliases, any listing's ticker and ISIN, and
+  ranks the market you are in first.
+  Audit: reports\directory-audit-2026-11-28.md (+ .csv); regenerate with python reports\make_directory_audit.py.

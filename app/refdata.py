@@ -18,6 +18,10 @@ EXCHANGES = [
     ("US-NYSE", "US", "New York Stock Exchange", "NYSE", "XNYS", "https://www.nyse.com"),
     ("US-NASDAQ", "US", "Nasdaq Stock Market", "Nasdaq", "XNAS", "https://www.nasdaq.com"),
     ("US-NYSEAMERICAN", "US", "NYSE American", "NYSE American", "XASE", "https://www.nyse.com"),
+    ("US-NYSEARCA", "US", "NYSE Arca", "NYSE Arca", "ARCX", "https://www.nyse.com/markets/nyse-arca"),
+    ("US-CBOE", "US", "Cboe BZX Exchange", "Cboe BZX", "BATS", "https://www.cboe.com/us/equities/"),
+    ("US-IEX", "US", "Investors Exchange", "IEX", "IEXG", "https://www.iex.io"),
+    ("US-TXSE", "US", "Texas Stock Exchange", "TXSE", "TXSE", "https://txse.com"),
 ]
 
 # (id, market, short, name, exchange, index provider, weighting, description, methodology url, nominal, currency, symbols, sort, featured)

@@ -54,10 +54,10 @@ class JobTests(unittest.TestCase):
         db.init()
         t = db.now_iso()
         con = db.conn()
-        con.execute("INSERT INTO market(code,name,currency,timezone) VALUES('EG','Egypt','EGP','Africa/Cairo')")
-        con.execute("INSERT INTO market(code,name,currency,timezone) VALUES('AE','UAE','AED','Asia/Dubai')")
-        con.execute("INSERT INTO exchange(code,market,name,short) VALUES('EG-EGX','EG','Egyptian Exchange','EGX')")
-        con.execute("INSERT INTO exchange(code,market,name,short) VALUES('AE-ADX','AE','Abu Dhabi','ADX')")
+        con.execute("INSERT OR IGNORE INTO market(code,name,currency,timezone) VALUES('EG','Egypt','EGP','Africa/Cairo')")
+        con.execute("INSERT OR IGNORE INTO market(code,name,currency,timezone) VALUES('AE','UAE','AED','Asia/Dubai')")
+        con.execute("INSERT OR IGNORE INTO exchange(code,market,name,short) VALUES('EG-EGX','EG','Egyptian Exchange','EGX')")
+        con.execute("INSERT OR IGNORE INTO exchange(code,market,name,short) VALUES('AE-ADX','AE','Abu Dhabi','ADX')")
         for i in range(1, 9):
             iid = f"EG-T{i}"
             con.execute("INSERT INTO issuer(id,market,name,created_at,updated_at) VALUES(?,?,?,?,?)", (iid, "EG", f"Test Co {i}" + (" Fert" if i <= 5 else ""), t, t))

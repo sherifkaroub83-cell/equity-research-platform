@@ -1,0 +1,39 @@
+{
+  "_note": "Listing identities checked by hand against cited sources, applied by every directory reconciliation (app/rosters.py). Add an entry when a roster lacks a ticker, Arabic name or segment that public sources establish; keep the sources and the check date.",
+  "listings": [
+    {
+      "market": "EG", "exchange": "EG-EGX", "isin": "EGS38351C010", "ticker": "MPCI",
+      "name": "Memphis Pharmaceuticals & Chemical Industries", "name_ar": "ممفيس للأدوية والصناعات الكيماوية",
+      "segment": "Main market", "status": "listed (trading; on the EGX main-market page saved 26 Nov 2026)",
+      "aliases": [
+        {"alias": "Memphis Pharmaceuticals & Chemical Industries", "lang": "en", "kind": "full name"},
+        {"alias": "Memphis Pharmaceutical", "lang": "en", "kind": "short name"},
+        {"alias": "ممفيس للأدوية والصناعات الكيماوية", "lang": "ar", "kind": "legal name"},
+        {"alias": "ممفيس للادوية", "lang": "ar", "kind": "short name"}
+      ],
+      "sources": [
+        {"label": "Mubasher profile (ticker MPCI, Arabic name, listed on EGX since September 1995)", "url": "https://www.mubasher.info/markets/EGX/stocks/MPCI/profile"},
+        {"label": "stockanalysis.com quote page EGX:MPCI", "url": "https://stockanalysis.com/quote/egx/MPCI/"},
+        {"label": "Investing.com (Arabic) MPCI", "url": "https://sa.investing.com/equities/memphis-pharmaceuticals"}
+      ],
+      "checked": "2026-11-28"
+    },
+    {
+      "market": "EG", "exchange": "EG-EGX", "isin": "EGS74801C019", "ticker": "VERT",
+      "name": "Vertika for Industry & Trade", "name_ar": "فرتيكا للصناعة والتجارة",
+      "segment": "SMEs market (Nile)", "status": "listed (trading; on EGX since April 2013; announcements filed under the SMEs market)",
+      "aliases": [
+        {"alias": "Vertika for Industry & Trade", "lang": "en", "kind": "full name"},
+        {"alias": "Vertika", "lang": "en", "kind": "short name"},
+        {"alias": "فرتيكا للصناعة والتجارة", "lang": "ar", "kind": "legal name"},
+        {"alias": "فيرتيكا", "lang": "ar", "kind": "spelling variant"}
+      ],
+      "sources": [
+        {"label": "EGX notice (Reuters code VERT.CA, ISIN EGS74801C019, SMEs market)", "url": "https://egx.com.eg/en/NewsDetails.aspx?NewsID=241181"},
+        {"label": "Mubasher profile (ticker VERT, Arabic name, listed since April 2013)", "url": "https://www.mubasher.info/markets/EGX/stocks/VERT/profile"},
+        {"label": "Twelve Data reference data EGX (ISIN EGS74801C019, FIGI BBG004FPM264)", "url": "https://api.twelvedata.com/stocks?exchange=EGX"}
+      ],
+      "checked": "2026-11-28"
+    }
+  ]
+}
