@@ -25,6 +25,7 @@ Rules
 import glob
 import html as htmlmod
 import json
+import sqlite3
 import os
 import re
 import threading
@@ -207,7 +208,7 @@ def src_egx_page():
     p = _latest_inbox("EGX-ListedStocks-en-*.htm*")
     if not p:
         raise FileNotFoundError("no saved EGX listed-stocks page in data/inbox")
-    h = open(p, encoding="utf-8", errors="replace").read()
+    h = _read(p)
     out = []
     for nm in re.finditer(r'(?i)_lblName"[^>]*>([\s\S]*?)</span>', h):
         m = re.compile(r'(?i)<td[^>]*>\s*(EG[A-Z0-9]{10})\s*</td>\s*<td[^>]*>([\s\S]*?)</td>').search(h, nm.end())
@@ -231,25 +232,113 @@ def src_egx_page():
     return uniq
 
 
+def _read(p, as_json=False):
+    with open(p, encoding="utf-8", errors="replace") as f:
+        return json.load(f) if as_json else f.read()
+
+
+def _num(x):
+    try:
+        return float(str(x).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
 def src_egx_sme_page():
-    """EGX SMEs (Nile) market listed-companies page saved from a browser into data/inbox as EGX-SME-*.html."""
-    p = _latest_inbox("EGX-SME*.htm*")
-    if not p:
-        raise FileNotFoundError("no saved EGX SMEs-market page in data/inbox (save it from egx.com.eg as EGX-SME-<date>.html)")
-    h = open(p, encoding="utf-8", errors="replace").read()
-    out, seen = [], set()
-    for m in re.finditer(r"(?is)<tr[^>]*>(.*?)</tr>", h):
-        cells = [htmlmod.unescape(re.sub(r"<[^>]+>", " ", c)).strip() for c in re.findall(r"(?is)<td[^>]*>(.*?)</td>", m.group(1))]
-        isin = next((c for c in cells if re.fullmatch(r"EG[A-Z0-9]{10}", c)), None)
-        name = next((c for c in cells if c and c != isin and re.search(r"[A-Za-z]{3}", c)), None)
-        if isin and name and isin not in seen:
-            seen.add(isin)
-            out.append(Row(source="egx-sme-page", exchange="EG-EGX", segment="SMEs market (Nile)", key=isin, ticker=None, isin=isin, name=" ".join(name.split()), name_ar=None,
-                           instrument=classify_name(name), status="active", sector=None, url="https://www.egx.com.eg/en/NilexListedCompanies.aspx",
-                           stamp=datetime.fromtimestamp(os.path.getmtime(p), timezone.utc).strftime("%Y-%m-%d %H:%M UTC") + f" (saved file {os.path.basename(p)})"))
+    """EGX SMEs (Nile) market, from the market-watch page https://www.egx.com.eg/en/nilex.aspx (or /ar/Nilex.aspx).
+    egx.com.eg serves a script challenge to scripted and automated clients, so the page comes from a browser:
+      - a page saved with Ctrl+S into data/inbox as EGX-SME-*.html (rows, links and identifiers as shown), or
+      - a dated capture data/inbox/EGX-SME-capture-<session>.json transcribed from the page.
+    The page lists the securities that traded in a session - not companies without trades or suspended that day."""
+    files = sorted(glob.glob(os.path.join(INBOX, "EGX-SME*.htm*")) + glob.glob(os.path.join(INBOX, "EGX-SME-capture-*.json")), key=os.path.getmtime)
+    if not files:
+        raise FileNotFoundError("no saved EGX SMEs market-watch page in data/inbox (open https://www.egx.com.eg/en/nilex.aspx in a browser and save it as EGX-SME-<date>.html)")
+    p = files[-1]
+    out = []
+    if p.endswith(".json"):
+        cap = _read(p, True)
+        session, stamp = cap.get("session"), f"session {cap.get('session')} ({os.path.basename(p)})"
+        rows = [dict(zip(cap["columns"], r)) for r in cap["rows"]]
+        url = cap.get("url")
+    else:
+        h = _read(p)
+        m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", re.sub(r"<[^>]+>", " ", h))
+        session = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}" if m else None
+        stamp, url = f"saved page {os.path.basename(p)}", "https://www.egx.com.eg/en/nilex.aspx"
+        rows = []
+        for tr in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", h):
+            cells = re.findall(r"(?is)<td[^>]*>(.*?)</td>", tr)
+            if len(cells) < 7:
+                continue
+            link = re.search(r'href="([^"]+)"', cells[0])
+            name = htmlmod.unescape(re.sub(r"<[^>]+>", " ", cells[0])).strip()
+            nums = [_num(htmlmod.unescape(re.sub(r"<[^>]+>", "", c))) for c in cells[1:8]]
+            if not name or nums[1] is None:
+                continue
+            ident = re.search(r"(?:ISIN|isin|Code|code|symbol)=([A-Z0-9]+)", link.group(1)) if link else None
+            rows.append({"name": " ".join(name.split()), "prev_close": nums[0], "close": nums[1], "change_pct": nums[2], "value_egp": nums[3], "volume": nums[4],
+                         "trades": nums[5], "market_cap_egp_m": nums[6], "link": link.group(1) if link else None, "ident": ident.group(1) if ident else None})
+    for r in rows:
+        name = r["name"]
+        right = re.match(r"(?i)subscription rights? of (.+?)(?:\s*-\s*\d+)?$", name)
+        isin = r.get("ident") if r.get("ident") and re.fullmatch(r"EG[A-Z0-9]{10}", r["ident"] or "") else None
+        out.append(Row(source="egx-sme-page", exchange="EG-EGX", segment="SMEs market (Nile)", key=isin or ("RIGHT:" if right else "") + " ".join(name.lower().split()),
+                       ticker=r.get("ident") if r.get("ident") and not isin else None, isin=isin, name=name, name_ar=None,
+                       instrument="right" if right else classify_name(name), status="active", sector=None, url=url, stamp=stamp,
+                       parent=right.group(1) if right else None, session=session, close=r.get("close"), prev_close=r.get("prev_close"), trades=r.get("trades")))
     if not out:
         raise ValueError(f"no rows parsed from {os.path.basename(p)}")
     return out
+
+
+def src_egxbot():
+    """egxbot.com EGX stock directory (third-party): ticker, EGX name, EGX sector - SMEs-market companies carry the
+    sector 'سوق الشركات الصغيرة و المتوسطة'."""
+    t, how = _txt("https://egxbot.com/en/stocks", fresh_hours=24)
+    out = []
+    for code, name, sector in re.findall(r'<td><a class="code" href="/en/stock/([A-Z0-9]+)">[^<]*</a></td>\s*<td class="stk-name">([^<]*)</td>\s*<td class="stk-name">([^<]*)</td>', t):
+        name = htmlmod.unescape(name).strip()
+        out.append(Row(source="egxbot", exchange="EG-EGX", segment="SMEs market (Nile)" if "الصغيرة" in sector else None, key=code, ticker=code, isin=None,
+                       name=None if name == code else name, name_ar=None, instrument="equity" if name != code else "other", status=None, sector=sector,
+                       url="https://egxbot.com/en/stocks", stamp=how))
+    if len(out) < 150:
+        raise ValueError("egxbot directory looks truncated")
+    return out
+
+
+def src_startamarkets():
+    """startamarkets.com EGX company directory (third-party): ticker, English and Arabic names of current listings."""
+    t, how = _txt("https://startamarkets.com/companies", fresh_hours=24)
+    out = []
+    for code, name, ar in re.findall(r'href="/symbol/([A-Z0-9]+)">([^<]+)</a><span class="block text-xs text-muted" dir="rtl" lang="ar">([^<]*)</span>', t):
+        out.append(Row(source="startamarkets", exchange="EG-EGX", segment=None, key=code, ticker=code, isin=None, name=htmlmod.unescape(name).strip(),
+                       name_ar=htmlmod.unescape(ar).strip() or None, instrument=classify_name(htmlmod.unescape(name)), status="active", sector=None,
+                       url="https://startamarkets.com/companies", stamp=how))
+    if len(out) < 150:
+        raise ValueError("startamarkets directory looks truncated")
+    return out
+
+
+def figi_tickers(isins):
+    """ISIN -> EGX ticker via OpenFIGI's public mapping API (documented; 10 identifiers per request without a key),
+    cached for 30 days. Only exchange codes EY / EC (Egypt) are accepted."""
+    os.makedirs(CACHE, exist_ok=True)
+    p = os.path.join(CACHE, "openfigi-egx.json")
+    cache = _read(p, True) if os.path.exists(p) else {}
+    todo = [i for i in isins if i not in cache][:60]
+    for k in range(0, len(todo), 10):
+        try:
+            import httpx
+            r = httpx.post("https://api.openfigi.com/v3/mapping", json=[{"idType": "ID_ISIN", "idValue": x} for x in todo[k:k + 10]], headers={"Content-Type": "application/json"}, timeout=40)
+            for x, res in zip(todo[k:k + 10], r.json()):
+                d = [e for e in (res.get("data") or []) if e.get("exchCode") in ("EY", "EC")]
+                cache[x] = {"ticker": d[0]["ticker"] if d else None, "name": d[0].get("name") if d else None, "at": now_iso()}
+            time.sleep(2.5)
+        except Exception:
+            break
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(json.dumps(cache, ensure_ascii=False))
+    return {i: cache[i] for i in isins if i in cache}
 
 
 def src_saudi_file():
@@ -388,6 +477,40 @@ def _alias(con, issuer_id, alias, lang, kind, ev):
                 (issuer_id, alias.strip(), lang, kind, json.dumps(ev, ensure_ascii=False), now_iso(), now_iso()))
 
 
+_SUFFIX = {"corp", "corporation", "inc", "incorporated", "co", "company", "ltd", "limited", "plc", "sae", "sa", "the", "and", "of", "llc", "lp", "nv", "ag", "se", "holdings", "holding"}
+_names = {}
+
+
+def _name_key(n):
+    return " ".join(w for w in re.sub(r"[^a-z0-9 ]", " ", (n or "").lower().replace("&", " and ")).split() if w not in _SUFFIX)
+
+
+def _clashes(con, issuer_id, alias):
+    """A provider name that is another company's name (Twelve Data calls EGX's EGS550K1C019 'International Business
+    Machines Corporation', IBM's name) must not become a search alias: it would send searches for that company to the
+    wrong one. Names are compared without legal suffixes (Corp, Inc, S.A.E)."""
+    k = _name_key(alias)
+    if len(k) < 4:
+        return False
+    if not _names.get("at") or time.time() - _names["at"] > 600:
+        m = {}
+        for r in con.execute("SELECT id, name FROM issuer"):
+            m.setdefault(_name_key(r[1]), set()).add(r[0])
+        _names.update(at=time.time(), map=m)
+    own = _name_key(db.scalar("SELECT name FROM issuer WHERE id=?", (issuer_id,)) or "")
+    return k != own and bool(_names["map"].get(k, set()) - {issuer_id})
+
+
+def clean_provider_aliases(con, market):
+    """Remove provider-name aliases that are another company's name; returns what was removed (kept in the report)."""
+    out = []
+    for a in con.execute("""SELECT a.issuer_id, a.alias, a.evidence FROM issuer_alias a JOIN issuer i ON i.id=a.issuer_id WHERE i.market=? AND a.kind='provider name'""", (market,)).fetchall():
+        if _clashes(con, a["issuer_id"], a["alias"]):
+            con.execute("DELETE FROM issuer_alias WHERE issuer_id=? AND alias=?", (a["issuer_id"], a["alias"]))
+            out.append({"issuer_id": a["issuer_id"], "alias": a["alias"], "evidence": a["evidence"], "why": "the provider name is another company's name"})
+    return out
+
+
 def _find(con, ex, r, sec):
     """Existing listing for a source row: ISIN, then ticker on the venue, then (US) the same ticker and CIK on another US venue."""
     if r.get("isin"):
@@ -447,10 +570,217 @@ def fix_primaries(con, market):
     return fixed
 
 
+
+# ---------------------------------------------------------------------------------------------- Egypt: share classes and the SMEs market
+_MARK = re.compile(r"(?i)\s*(-?\s*in (us dollars?|egp)|\$|-?\s*preferred shares?|usd)\s*$")
+
+
+def _stem(n):
+    return re.sub(r"[^a-z]", "", _MARK.sub("", n or "").lower())[:4]
+
+
+def egx_share_classes(con, report, t):
+    """A USD trading line or preferred line imported as its own 'company' is attached to its parent company: the same
+    EGX issuer code (first 7 ISIN characters), exactly one ordinary line with that code, and the same name stem once the
+    line marker ('In US Dollars', '$', 'Preferred Shares') is removed. The listing, its quotes and history stay intact."""
+    moved = []
+    for x in con.execute("""SELECT l.* FROM listing l WHERE l.exchange_code='EG-EGX' AND l.isin IS NOT NULL
+                            AND (l.sec_type LIKE '%USD%' OR l.sec_type LIKE 'Preferred%')""").fetchall():
+        base = con.execute("""SELECT l.*, i.name iname FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code='EG-EGX' AND l.id<>?
+                              AND substr(l.isin,1,7)=? AND l.sec_type NOT LIKE '%USD%' AND l.sec_type NOT LIKE 'Preferred%'""", (x["id"], x["isin"][:7])).fetchall()
+        if len(base) != 1:
+            continue
+        y = base[0]
+        if y["issuer_id"] == x["issuer_id"] or _stem(x["name"]) != _stem(y["name"]):
+            continue
+        old = x["issuer_id"]
+        con.execute("UPDATE listing SET issuer_id=?, is_primary=0, currency=CASE WHEN sec_type LIKE '%USD%' THEN 'USD' ELSE currency END, status_note=?, status_at=? WHERE id=?",
+                    (y["issuer_id"], f"additional share line of {y['iname']} (same EGX issuer code {x['isin'][:7]})", t, x["id"]))
+        _alias(con, y["issuer_id"], x["name"], "en", "share-class line", {"isin": x["isin"], "at": t})
+        # anything stored under the stand-alone record follows the line (nothing is deleted; the empty record is left in place)
+        for tbl in ("filing", "fin_fact", "news_item", "issuer_alias"):
+            try:
+                con.execute(f"UPDATE OR IGNORE {tbl} SET issuer_id=? WHERE issuer_id=?", (y["issuer_id"], old))
+            except sqlite3.OperationalError:
+                pass
+        moved.append({"listing_id": x["id"], "isin": x["isin"], "line": x["name"], "from_issuer": old, "parent": y["iname"], "parent_isin": y["isin"]})
+    report["share_classes_attached"] = moved
+
+
+def egx_sme(con, rows_by_src, report, seen, sec, t):
+    """Reconcile the official SMEs market-watch rows (and SME-tagged directory entries) with the stored listings."""
+    from . import prices, tradingcal
+    sme = rows_by_src.get("egx-sme-page") or []
+    bot = rows_by_src.get("egxbot") or []
+    sta = {r["ticker"]: r for r in rows_by_src.get("startamarkets") or []}
+    td = rows_by_src.get("twelvedata") or []
+    if not sme and not bot:
+        return
+    stored_isins = {r[0] for r in con.execute("SELECT isin FROM listing WHERE exchange_code='EG-EGX' AND isin IS NOT NULL")}
+    figi = figi_tickers([r["isin"] for r in td if r.get("isin") and r["isin"] not in stored_isins])
+    isin_of = {v["ticker"]: k for k, v in figi.items() if v.get("ticker")}
+    rep = report.setdefault("sme", {"official_rows": 0, "companies": [], "rights": [], "added": 0, "linked": 0, "tagged_not_on_page": [], "conflicts": []})
+    def venue():
+        return con.execute("SELECT l.*, i.name iname FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code='EG-EGX'").fetchall()
+    by_venue = venue()
+
+    def ticker_for(name):
+        k = " ".join(name.lower().split())
+        for b in bot:                                  # egxbot carries EGX's own spelling
+            if b.get("name") and " ".join(b["name"].lower().split()) == k:
+                return b["ticker"], "egxbot (exact EGX name)"
+        for b in bot:
+            if b.get("name") and _same_name(b["name"], name):
+                return b["ticker"], "egxbot (name)"
+        for tk, r in sta.items():
+            if _same_name(r["name"], name):
+                return tk, "startamarkets (name)"
+        return None, None
+
+    def stored(isin, ticker, name):
+        for y in by_venue:
+            if (isin and y["isin"] == isin) or (ticker and y["ticker"] == ticker):
+                return y
+        for y in by_venue:
+            if _same_name(y["name"], name) or _same_name(y["iname"], name):
+                return y
+        return None
+
+    def upsert(name, ticker, isin, why, sid, evidence, official_row=None):
+        y = stored(isin, ticker, name)
+        ar = (sta.get(ticker) or {}).get("name_ar")
+        if y:
+            upd = {"segment": "SMEs market (Nile)", "last_seen": t}
+            if ticker and not y["ticker"] and (not y["isin"] or y["isin"] == isin):
+                upd["ticker"] = ticker
+            if isin and not y["isin"]:
+                upd["isin"] = isin
+            con.execute(f"UPDATE listing SET {', '.join(k + '=?' for k in upd)} WHERE id=?", list(upd.values()) + [y["id"]])
+            lid, iid = y["id"], y["issuer_id"]
+            rep["linked"] += 1
+        else:
+            r = Row(source="egx-sme-page", exchange="EG-EGX", segment="SMEs market (Nile)", key=isin or ticker, ticker=ticker, isin=isin, name=name, name_ar=ar,
+                    instrument="equity", status="active", sector=None, url="https://www.egx.com.eg/en/nilex.aspx", stamp=t)
+            lid = _create(con, "EG", "EG-EGX", r, sec, sid, report, why)
+            iid = con.execute("SELECT issuer_id FROM listing WHERE id=?", (lid,)).fetchone()[0]
+            rep["added"] += 1
+            by_venue[:] = venue()
+        _alias(con, iid, name, "en", "EGX SMEs market name", evidence)
+        if ar:
+            _alias(con, iid, ar, "ar", "Arabic name (startamarkets)", {"source": "https://startamarkets.com/companies", "at": t})
+            con.execute("UPDATE issuer SET name_ar=COALESCE(name_ar, ?) WHERE id=?", (ar, iid))
+        seen.add(lid)
+        if official_row and official_row.get("close") and official_row.get("session"):
+            lst = dict(con.execute("SELECT * FROM listing WHERE id=?", (lid,)).fetchone())
+            pc = official_row.get("prev_close")
+            prices.store(con, lst, {"price": official_row["close"], "prev_close": pc, "change": (official_row["close"] - pc) if pc else None,
+                                    "change_pct": ((official_row["close"] / pc - 1) * 100) if pc else None, "trade_date": official_row["session"],
+                                    "obs_time": tradingcal.session_close_utc("EG-EGX", datetime.fromisoformat(official_row["session"]).date()),
+                                    "obs_inferred": 1, "quote_type": "session close", "currency": "EGP"}, "egx-market-watch", f"roster-{report.get('check_id', '')}")
+        return lid, iid
+
+    sid = db.add_source("egx-sme-page", "roster", "https://www.egx.com.eg/en/nilex.aspx", "EGX market watch - SMEs market (browser-assisted)", con=con) if sme else None
+    for r in sme:
+        rep["official_rows"] += 1
+        if r["instrument"] == "right":
+            continue                                   # linked to its issuer below, once the companies are reconciled
+        tk, how = (r.get("ticker"), "saved page link") if r.get("ticker") else ticker_for(r["name"])
+        isin = r.get("isin") or isin_of.get(tk)
+        ev = {"source": "EGX market watch, SMEs market", "url": r["url"], "session": r.get("session"), "ticker_from": how,
+              "isin_from": "saved page link" if r.get("isin") else ("Twelve Data ISIN mapped to the ticker by OpenFIGI" if isin else None)}
+        if not tk and not isin and not stored(None, None, r["name"]):
+            report["unmatched"].append({"source": "egx-sme-page", "exchange": "EG-EGX", "name": r["name"], "category": "missing ticker",
+                                        "reason": "on the official SMEs market watch, but no directory gives its ticker or ISIN - not added until identified"})
+            continue
+        lid, iid = upsert(r["name"], tk, isin, f"official EGX SMEs market watch (session {r.get('session')}); ticker via {how}" + ("; ISIN via Twelve Data + OpenFIGI" if isin else "; ISIN not established"), sid, ev, r)
+        cur = con.execute("SELECT ticker, isin FROM listing WHERE id=?", (lid,)).fetchone()
+        rep["companies"].append({"name": r["name"], "ticker": cur["ticker"] or tk, "isin": cur["isin"] or isin, "listing_id": lid, "issuer_id": iid, "close": r.get("close"), "trades": r.get("trades")})
+    for r in sme:
+        if r["instrument"] != "right":
+            continue
+        par = next((c for c in rep["companies"] if " ".join(c["name"].lower().split()) == " ".join(r["parent"].lower().split())), None)
+        if not par:
+            pt, _ = ticker_for(r["parent"])
+            y = stored(isin_of.get(pt), pt, r["parent"])
+            par = {"listing_id": y["id"], "issuer_id": y["issuer_id"], "name": y["name"]} if y else None
+        rep["rights"].append({"name": r["name"], "parent": r["parent"], "parent_listing": par["listing_id"] if par else None, "parent_issuer": par["issuer_id"] if par else None,
+                              "close": r.get("close"), "session": r.get("session"), "note": "subscription right: an instrument of its issuer, not a company"})
+        if par:
+            con.execute("UPDATE roster_entry SET listing_id=? WHERE source='egx-sme-page' AND exchange_code='EG-EGX' AND source_key=?", (par["listing_id"], r["key"]))
+        else:
+            report["unmatched"].append({"source": "egx-sme-page", "exchange": "EG-EGX", "name": r["name"], "category": "uncertain identity", "reason": "subscription right whose issuer is not in the directory"})
+    on_page = {c["ticker"] for c in rep["companies"] if c["ticker"]}
+    # SME-tagged directory entries that did not trade in the captured session
+    for b in bot:
+        if not b.get("segment") or b["ticker"] in on_page:
+            continue
+        y = stored(isin_of.get(b["ticker"]), b["ticker"], b.get("name") or "")
+        if y and y["segment"] and y["segment"].startswith("Main"):
+            if not y["ticker"] and y["isin"] and isin_of.get(b["ticker"]) == y["isin"]:
+                con.execute("UPDATE listing SET ticker=?, resolution=json_set(COALESCE(resolution,'{}'), '$.exchange_ticker', json(?)) WHERE id=?",
+                            (b["ticker"], json.dumps({"method": "OpenFIGI maps the listing's ISIN to this EGX ticker", "ticker": b["ticker"], "isin": y["isin"], "at": t}), y["id"]))
+                report["updated"].append({"listing_id": y["id"], "ticker": b["ticker"], "name": y["name"], "fields": ["ticker (ISIN-verified via OpenFIGI)"]})
+            rep["conflicts"].append({"ticker": b["ticker"], "name": y["name"], "note": "tagged SMEs market by egxbot, but listed on the official EGX main-market page - official list kept"})
+            continue
+        st = sta.get(b["ticker"])
+        if not st:
+            report["unmatched"].append({"source": "egxbot", "exchange": "EG-EGX", "ticker": b["ticker"], "name": b.get("name") or b["ticker"], "category": "uncertain identity",
+                                        "reason": "tagged SMEs market by one directory only, no name in a second current directory and not on the market watch - not added"})
+            continue
+        if sme:
+            lid, iid = upsert(st["name"], b["ticker"], isin_of.get(b["ticker"]), f"SMEs market per egxbot and startamarkets (both current); not on the official market watch of {sme[0].get('session')} (no trades that session or suspended)",
+                              sid or db.add_source("egxbot", "roster", "https://egxbot.com/en/stocks", "egxbot EGX directory", con=con), {"source": "egxbot + startamarkets", "at": t})
+            con.execute("UPDATE listing SET status_note=? WHERE id=?", ("not on the official SMEs market watch of the last captured session", lid))
+            rep["tagged_not_on_page"].append({"ticker": b["ticker"], "name": st["name"], "listing_id": lid})
+
+
+def categorise_unresolved(report, rows_by_src):
+    """missing ticker / uncertain identity / unknown segment / not in any current directory (likely delisted)."""
+    current = {r["ticker"] for r in (rows_by_src.get("startamarkets") or [])} | {r["ticker"] for r in (rows_by_src.get("stockanalysis") or [])}
+    figi_cache = {}
+    p = os.path.join(CACHE, "openfigi-egx.json")
+    if os.path.exists(p):
+        figi_cache = _read(p, True)
+    for u in report["unmatched"]:
+        if u.get("category"):
+            continue
+        tk = u.get("ticker") or (figi_cache.get(u.get("isin") or "") or {}).get("ticker")
+        if u.get("isin") and not tk:
+            u["category"] = "not in any current directory (likely delisted)"
+        elif tk and tk not in current:
+            u["category"] = "not in any current directory (likely delisted)"
+            u["ticker_from_openfigi"] = tk
+        elif tk and not u.get("isin"):
+            u["category"] = "uncertain identity"
+        else:
+            u["category"] = "unknown segment"
+
+
+def coverage_state(market, report):
+    """Completeness per segment, separate from when the list was last checked."""
+    segs = []
+    if market == "EG":
+        main = next((s for s in report["sources"] if s["source"] == "egx-page"), {})
+        segs.append({"segment": "Main market", "complete": bool(main.get("ok")), "basis": f"official EGX listed-stocks page ({main.get('as_of') or 'not read'})"})
+        sm = next((s for s in report["sources"] if s["source"] == "egx-sme-page"), {})
+        sme = report.get("sme") or {}
+        segs.append({"segment": "SMEs market (Nile)", "complete": False,
+                     "basis": (f"official SMEs market watch ({sm.get('as_of')}): {len(sme.get('companies', []))} companies that traded that session, "
+                               f"+{len(sme.get('tagged_not_on_page', []))} SME companies from two current directories; the official page lists only traded securities, so companies without trades or suspended can be missing")
+                     if sm.get("ok") else "official SMEs page not saved - only individually verified SME companies"})
+    elif market == "AE":
+        segs.append({"segment": "ADX", "complete": False, "basis": "third-party lists only (ADX's own list is token-protected)"})
+    for s in report["sources"]:
+        if s["kind"] == "official" and not s["ok"]:
+            segs.append({"segment": s["source"], "complete": False, "basis": f"official source not read: {s.get('error', '')[:100]}"})
+    return {"complete": all(x["complete"] for x in segs) if segs else True, "segments": segs}
+
+
 SOURCES = {
     "US": [("nasdaqtrader", src_nasdaqtrader, "official")],
-    "EG": [("egx-page", src_egx_page, "official"), ("egx-sme-page", src_egx_sme_page, "official (optional)"), ("twelvedata", lambda: src_twelvedata("EGX", "EG-EGX"), "third-party"),
-           ("stockanalysis", lambda: src_stockanalysis("/list/egyptian-stock-exchange/", "EG-EGX"), "third-party")],
+    "EG": [("egx-page", src_egx_page, "official"), ("egx-sme-page", src_egx_sme_page, "official (session market watch)"), ("twelvedata", lambda: src_twelvedata("EGX", "EG-EGX"), "third-party"),
+           ("stockanalysis", lambda: src_stockanalysis("/list/egyptian-stock-exchange/", "EG-EGX"), "third-party"),
+           ("egxbot", src_egxbot, "identity directory"), ("startamarkets", src_startamarkets, "identity directory")],
     "SA": [("saudi-exchange", src_saudi_file, "official"), ("twelvedata", lambda: src_twelvedata("Tadawul", "SA-MAIN"), "third-party"),
            ("stockanalysis", lambda: src_stockanalysis("/list/saudi-stock-exchange/", "SA-MAIN"), "third-party")],
     "AE": [("dfm", src_dfm, "official"), ("stockanalysis", src_stockanalysis_adx, "third-party"), ("twelvedata-adx", lambda: src_twelvedata("ADX", "AE-ADX"), "third-party"),
@@ -467,7 +797,7 @@ def reconcile(market, trigger="manual"):
         cid = con.execute("INSERT INTO roster_check(market,trigger,started_at) VALUES(?,?,?)", (market, trigger, now_iso())).lastrowid
         con.commit()
     report = {"market": market, "sources": [], "added": [], "updated": [], "status_changes": [], "aliases": 0, "unmatched": [], "missing": {}, "primaries_fixed": 0,
-              "counts": {}, "secondary_only": [], "notes": []}
+              "counts": {}, "secondary_only": [], "notes": [], "check_id": cid}
     rows_by_src = {}
     for name, fn, kind in SOURCES[market]:
         try:
@@ -489,8 +819,8 @@ def reconcile(market, trigger="manual"):
             for name, rs in rows_by_src.items():
                 _store_rows(con, rs, cid)
             seen = set()
-            primary = [n for n, f, k in SOURCES[market] if k.startswith("official") and n in rows_by_src]
-            secondary = [n for n, f, k in SOURCES[market] if not k.startswith("official") and n in rows_by_src]
+            primary = [n for n, f, k in SOURCES[market] if k == "official" and n in rows_by_src]
+            secondary = [n for n, f, k in SOURCES[market] if k == "third-party" and n in rows_by_src]
             # 1. official rows: match, update, create
             for n in primary:
                 sid = db.add_source(n, "roster", rows_by_src[n][0]["url"] if rows_by_src[n] else None, f"{n} roster ({report['sources'][[s['source'] for s in report['sources']].index(n)].get('as_of')})", con=con)
@@ -541,6 +871,10 @@ def reconcile(market, trigger="manual"):
                             _alias(con, db.scalar("SELECT issuer_id FROM listing WHERE id=?", (lid,)) or "", r["name_ar"], "ar", "roster name", {"source": n, "url": r["url"], "at": t})
                     seen.add(lid)
                     con.execute("UPDATE roster_entry SET listing_id=? WHERE source=? AND exchange_code=? AND source_key=?", (lid, n, ex, r["key"]))
+            report["aliases_removed"] = clean_provider_aliases(con, market)
+            if market == "EG":
+                egx_share_classes(con, report, t)
+                egx_sme(con, rows_by_src, report, seen, sec, t)
             # 2. alternative sources: link what matches; a listing the official list lacks is added only when two
             #    independent current sources (or the hand-verified file) agree - one third-party list alone can carry
             #    delisted or mislabelled securities, so single-source rows are reported for review, never added
@@ -571,7 +905,7 @@ def reconcile(market, trigger="manual"):
                     if x:
                         seen.add(x["id"])
                         con.execute("UPDATE roster_entry SET listing_id=? WHERE source=? AND exchange_code=? AND source_key=?", (x["id"], r["source"], r["exchange"], r["key"]))
-                        if r.get("name") and r["name"] != x["name"] and r["instrument"] in EQUITY and (_exact_name(r["name"], x["name"]) or r.get("isin")):
+                        if r.get("name") and r["name"] != x["name"] and r["instrument"] in EQUITY and (_exact_name(r["name"], x["name"]) or r.get("isin")) and not _clashes(con, x["issuer_id"], r["name"]):
                             _alias(con, x["issuer_id"], r["name"], "en", "provider name", {"source": n, "url": r["url"], "at": t})
                         continue
                     if r["instrument"] in EQUITY:
@@ -723,7 +1057,9 @@ def reconcile(market, trigger="manual"):
                             url="https://www.sec.gov/files/company_tickers_exchange.json", stamp=now_iso())
                     lid = _create(con, "US", "US-TXSE", r, sec, sid_sec, report, f"SEC lists TXSE as the registrant's venue; traded {td} per stockanalysis; the NasdaqTrader directory has no TXSE venue")
                     seen.add(lid)
-            report["primaries_fixed"] = fix_primaries(con, market)
+            report["primaries_fixed"] = max(0, fix_primaries(con, market) - len({a["issuer_id"] for a in report["added"]}))   # existing companies only
+            if market == "EG":
+                categorise_unresolved(report, rows_by_src)
             con.commit()
         except Exception:
             con.rollback()                        # all-or-nothing: a failure leaves the directory as it was
@@ -731,6 +1067,7 @@ def reconcile(market, trigger="manual"):
     report["counts"] = counts(market)
     report["seconds"] = round(time.time() - t0, 1)
     ok = not report.get("error") and all(s["ok"] for s in report["sources"] if s["kind"] == "official")   # required official sources read
+    report["coverage"] = coverage_state(market, report)
     with db.write_lock():
         con.execute("UPDATE roster_check SET finished_at=?, ok=?, report=? WHERE id=?", (now_iso(), 1 if ok else 0, json.dumps(report, ensure_ascii=False, default=str), cid))
         con.commit()
@@ -738,21 +1075,35 @@ def reconcile(market, trigger="manual"):
     return {**report, "check_id": cid, "ok": ok}
 
 
+COUNT_DEFS = {
+    "companies": "issuers with a current line on the exchange - each company once, however many lines it has",
+    "listings": "every stored trading line on the exchange (ordinary, other share classes, USD lines, DRs)",
+    "share_classes": "lines beyond a company's main line: other classes, preferred shares, USD trading lines",
+    "instruments": "rows on the exchange's own lists by type, including rights, funds and bonds that are not companies",
+}
+
+
 def counts(market):
-    """Companies (issuers), listings and instruments per exchange, defined explicitly."""
+    """Companies, listings, share classes and instruments per exchange, each defined in COUNT_DEFS."""
     out = {}
     for ex in MARKET_EXCHANGES[market]:
         if not db.scalar("SELECT 1 FROM exchange WHERE code=?", (ex,)) and not db.scalar("SELECT 1 FROM listing WHERE exchange_code=?", (ex,)):
             continue
-        lst = db.row(f"""SELECT COUNT(*) listings, COUNT(DISTINCT l.issuer_id) issuers,
-                         SUM(l.status='listed') listed, SUM(l.status='inactive') inactive, SUM(l.sec_type LIKE 'Depositary%') drs,
-                         SUM(l.sec_type LIKE 'Class%' OR l.sec_type LIKE '%USD%' OR l.sec_type LIKE 'Preferred%') classes,
-                         SUM(l.ticker IS NULL) no_ticker
-                         FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=? AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2) OR l.sec_type LIKE 'Class%')""", (ex,))
+        lst = db.row(f"""SELECT COUNT(DISTINCT CASE WHEN l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2) OR l.sec_type LIKE 'Class%' THEN l.issuer_id END) issuers,
+                         COUNT(*) listings, SUM(l.status='listed') listed, SUM(l.status='inactive') inactive, SUM(l.sec_type LIKE 'Depositary%') drs,
+                         SUM(l.sec_type LIKE 'Class%' OR l.sec_type LIKE '%USD%' OR l.sec_type LIKE 'Preferred%' OR (l.is_primary=0 AND i.market=substr(l.exchange_code,1,2))) classes,
+                         SUM(l.ticker IS NULL AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2))) no_ticker
+                         FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=?""", (ex,))
+        segs = {(r["segment"] or "Unclassified"): r["n"] for r in db.rows("""SELECT l.segment, COUNT(DISTINCT l.issuer_id) n FROM listing l JOIN issuer i ON i.id=l.issuer_id
+                     WHERE l.exchange_code=? AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2)) GROUP BY l.segment""", (ex,))}
         inst = {r["instrument"]: r["n"] for r in db.rows("""SELECT instrument, COUNT(DISTINCT source_key) n FROM roster_entry WHERE exchange_code=? AND source=(
                      SELECT source FROM roster_entry WHERE exchange_code=? GROUP BY source ORDER BY CASE source WHEN 'nasdaqtrader' THEN 0 WHEN 'egx-page' THEN 0 WHEN 'saudi-exchange' THEN 0 WHEN 'dfm' THEN 0 ELSE 1 END, COUNT(*) DESC LIMIT 1)
                      GROUP BY instrument""", (ex, ex))}
-        out[ex] = {**lst, "instruments_in_main_source": inst}
+        if ex == "EG-EGX":
+            sme_inst = {r["instrument"]: r["n"] for r in db.rows("SELECT instrument, COUNT(*) n FROM roster_entry WHERE exchange_code=? AND source='egx-sme-page' AND last_seen >= (SELECT MAX(last_seen) FROM roster_entry WHERE source='egx-sme-page') GROUP BY instrument", (ex,))}
+            if sme_inst:
+                lst["instruments_sme_page"] = sme_inst
+        out[ex] = {**lst, "segments": segs, "instruments_in_main_source": inst}
     return out
 
 

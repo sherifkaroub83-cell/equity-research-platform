@@ -37,7 +37,7 @@
       if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago"; if (s < 86400 * 1.5) return Math.round(s / 3600) + " h ago";
       if (s < 86400 * 60) return Math.round(s / 86400) + " days ago"; if (s < 86400 * 730) return Math.round(s / 86400 / 30) + " months ago"; return Math.round(s / 86400 / 365) + " years ago";
     },
-    date(d) { return d ? new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—"; },
+    date(d) { return d ? new Date(String(d).slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—"; },
   };
   const chgHTML = (chg, pct, d = 2) => `<span class="${fmt.cls(chg ?? pct)}">${fmt.arrow(chg ?? pct)} ${chg != null ? fmt.chg(chg, d) : ""}${pct != null ? ` (${fmt.pct(pct)})` : ""}</span>`;
   const freshTag = (iso, maxDays) => { if (!iso) return '<span class="tag bad">no data</span>'; const age = (Date.now() - new Date(iso).getTime()) / 864e5; return age <= (maxDays || 4) ? '<span class="tag ok">current</span>' : age <= (maxDays || 4) * 8 ? '<span class="tag warn">aging</span>' : '<span class="tag bad">stale</span>'; };
@@ -358,10 +358,14 @@
     newsPanel($("#homenews"), "ALL", 12);
   }
 
-  async function newsPanel(host, market, limit) {
-    const items = await api(`/news?market=${market}&limit=${limit || 25}`);
-    host.innerHTML = items.length ? `<ul>${items.map(n => `<li><a class="t" href="${esc(n.url)}" target="_blank" rel="noopener" ${hasAr(n.title) ? 'dir="rtl" lang="ar"' : ""}>${esc(n.title)}</a>
-      <div class="m"><span>${esc(n.publisher)}</span><span>${n.published_at ? esc(fmt.when(n.published_at)) : "time not published"}</span><span class="tag ${n.kind === "announcement" ? "copper" : n.kind === "regulator" ? "teal" : ""}">${esc(n.kind)}</span>${n.market ? `<span>${MKT[n.market] || n.market}</span>` : ""}</div></li>`).join("")}</ul>` : `<div class="empty small">No items stored yet for this market.</div>`;
+  async function newsPanel(host, market, limit, all) {
+    const d = await api(`/news?market=${market}&limit=${limit || 25}${all ? "&all=1" : ""}`), items = d.items || d;
+    const REL = { disclosure: ["Disclosure", "copper"], markets: ["Markets & business", ""], general: ["Business", ""], offtopic: ["Off-topic", "warn"] };
+    host.innerHTML = (items.length ? `<ul>${items.map(n => `<li><a class="t" href="${esc(n.url)}" target="_blank" rel="noopener" ${hasAr(n.title) ? 'dir="rtl" lang="ar"' : ""}>${esc(n.title)}</a>
+      <div class="m"><span>${esc(n.publisher)}</span><span>${n.published_at ? esc(fmt.when(n.published_at)) : "time not published"}</span><span class="tag ${n.kind === "announcement" ? "copper" : n.kind === "regulator" ? "teal" : ""}" title="${esc(n.relevance_reason || "")}">${esc(n.kind === "news" && n.relevance ? REL[n.relevance][0] : n.kind)}</span>${n.market ? `<span>${MKT[n.market] || n.market}</span>` : ""}</div></li>`).join("")}</ul>` : `<div class="empty small">No business or market news stored yet for this market.</div>`)
+      + (d.hidden || all ? `<div class="tiny muted newsrule" style="margin-top:8px" title="${esc(d.rule || "")}">${all ? "Showing every item, off-topic ones included." : `${d.hidden} lifestyle, entertainment or off-topic ${d.hidden === 1 ? "item" : "items"} hidden.`} <button class="linkbtn" id="newsall">${all ? "Hide off-topic items" : "Show them"}</button></div>` : "");
+    const b = host.querySelector("#newsall");
+    if (b) b.onclick = () => newsPanel(host, market, limit, !all);
   }
 
   // ------------------------------------------------------------------ page timers (cleared on every navigation)
@@ -665,22 +669,32 @@
       const srcTxt = rep ? rep.sources.map(x => `${x.source}${x.ok ? "" : " (failed)"}`).join(", ") : "";
       const incomplete = [];
       if (rep) {
-        rep.sources.filter(x => !x.ok && !/sme/.test(x.source)).forEach(x => incomplete.push(`${x.source}: ${x.error}`));
-        if (code === "EG" && rep.sources.some(x => /sme/.test(x.source) && !x.ok)) incomplete.push("EGX SMEs market: no official list saved - only SME companies verified individually are included (save the EGX SMEs page into data\\inbox to import the whole segment)");
-        if (code === "AE") incomplete.push("ADX: third-party lists only (ADX's own list is token-protected); segment per company unknown");
+        rep.sources.filter(x => !x.ok && !/sme/.test(x.source)).forEach(x => incomplete.push(`${x.source} not read: ${x.error}`));
+        if (code === "EG" && rep.sources.some(x => /sme/.test(x.source) && !x.ok)) incomplete.push("To import the whole SMEs market, open https://www.egx.com.eg/en/nilex.aspx in a browser and save it (Ctrl+S) into data\\inbox as EGX-SME-<date>.html");
+        if (code === "AE" && !(d.coverage && d.coverage.segments)) incomplete.push("ADX: third-party lists only (ADX's own list is token-protected); segment per company unknown");
         (rep.notes || []).forEach(n => incomplete.push(n));
       }
-      const segs = d.segments.filter(x => x.segment);
-      host.innerHTML = `<div class="rp-head"><div><b>Company list</b> <span class="muted small">${good ? `verified ${esc(fmt.when(good.finished_at))}` : "not verified yet"}${srcTxt ? ` · sources: ${esc(srcTxt)}` : ""}</span></div>
+      const segs = d.segments || [], cov = d.coverage, defs = d.count_defs || {};
+      const checked = last ? `Last checked ${esc(fmt.when(last.finished_at))}${last.ok ? "" : " (check incomplete)"}` : "Not checked yet";
+      const badge = cov ? (cov.complete ? '<span class="tag ok">Complete coverage</span>' : '<span class="tag warn">Partial coverage</span>') : "";
+      const extra = (v) => [v.classes ? `${v.classes} additional share ${v.classes === 1 ? "line" : "lines"}` : "", v.drs ? `${v.drs} depositary receipts` : "", v.inactive ? `${v.inactive} inactive` : "", v.no_ticker ? `${v.no_ticker} without ticker` : ""].filter(Boolean).join(" · ");
+      const nonCo = (v) => {
+        const o = Object.entries(v.instruments_in_main_source || {}).filter(([k]) => k !== "equity").map(([k, n]) => [INST[k] || k, n]);
+        Object.entries(v.instruments_sme_page || {}).filter(([k]) => k !== "equity").forEach(([k, n]) => o.push([`${INST[k] || k} (SMEs market watch)`, n]));
+        return o.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n.toLocaleString()} ${k}`).join(" · ");
+      };
+      host.innerHTML = `<div class="rp-head"><div><b>Company list</b> ${badge} <span class="muted small">${checked}${srcTxt ? ` · sources: ${esc(srcTxt)}` : ""}</span></div>
           <div class="row" style="gap:8px">${last ? `<button class="btn sm ghost" id="rprep">Reconciliation report</button>` : ""}<button class="btn sm" id="rpgo" ${d.running ? "disabled" : ""} title="Download the exchange lists again and reconcile them with the directory (prices and financials are not touched)">${d.running ? '<span class="spin dark"></span> Checking…' : "Refresh company list"}</button></div></div>
         <div class="small muted" style="margin-top:4px">${esc(d.universe)} ${esc(d.not_companies)}</div>
         <div class="rp-grid">${exs.map(([ex, v]) => `<div><div class="small"><b>${esc(ex.split("-")[1].replace("NASDAQDUBAI", "Nasdaq Dubai").replace("NYSEAMERICAN", "NYSE American").replace("NYSEARCA", "NYSE Arca"))}</b></div>
-          <div><span class="num" style="font-size:18px">${(v.issuers || 0).toLocaleString()}</span> <span class="small muted">companies</span></div>
-          <div class="tiny muted">${(v.listings || 0).toLocaleString()} listings${v.classes ? ` · ${v.classes} other share classes` : ""}${v.drs ? ` · ${v.drs} depositary receipts` : ""}${v.inactive ? ` · ${v.inactive} inactive` : ""}${v.no_ticker ? ` · ${v.no_ticker} without ticker` : ""}</div>
-          <div class="tiny muted" title="Every row of the exchange's own list, by instrument type">${Object.entries(v.instruments_in_main_source || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n.toLocaleString()} ${INST[k] || k}`).join(" · ")}</div></div>`).join("")}</div>
-        ${rep ? `<div class="small" style="margin-top:6px">Last check ${esc(fmt.ago(last.finished_at))}: <b>${rep.added.length}</b> added · <b>${rep.updated.length}</b> updated · <b>${rep.status_changes.length}</b> confirmed status changes · <b>${rep.unmatched.length}</b> unresolved · <b>${Object.values(rep.missing || {}).reduce((a, x) => a + x.length, 0)}</b> not confirmed by any source${rep.primaries_fixed ? ` · ${rep.primaries_fixed} companies made visible` : ""}</div>` : ""}
-        ${incomplete.length ? `<div class="tiny" style="margin-top:4px;color:var(--warn)">Incomplete coverage: ${incomplete.map(esc).join(" · ")}</div>` : ""}
-        ${segs.length > 1 ? `<div class="seg" id="rpseg" style="margin-top:8px;flex-wrap:wrap" role="group" aria-label="Segment"><button class="on" data-seg="">All segments ${totalCo.toLocaleString()}</button>${segs.map(x => `<button data-seg="${esc(x.segment)}">${esc(x.segment.split(" (")[0].replace("Not on the EGX main-market page", "Not on the main-market page"))} ${x.n.toLocaleString()}</button>`).join("")}</div>` : ""}`;
+          <div title="${esc(defs.companies || "")}"><span class="num" style="font-size:18px">${(v.issuers || 0).toLocaleString()}</span> <span class="small muted">companies</span></div>
+          <div class="tiny muted" title="${esc(defs.listings || "")}">${(v.listings || 0).toLocaleString()} listings${extra(v) ? ` (${esc(extra(v))})` : ""}</div>
+          ${nonCo(v) ? `<div class="tiny muted" title="${esc(defs.instruments || "")}">Not companies, on the exchange's lists: ${esc(nonCo(v))}</div>` : ""}</div>`).join("")}</div>
+        ${cov && cov.segments && cov.segments.length ? `<div class="rp-cov">${cov.segments.map(x => `<span class="tag ${x.complete ? "ok" : "warn"}">${x.complete ? "complete" : "partial"}</span><span><b>${esc(x.segment)}</b> <span class="muted">${esc(x.basis)}</span></span>`).join("")}</div>` : ""}
+        ${rep ? `<div class="small" style="margin-top:6px">Last check: <b>${rep.added.length}</b> added · <b>${rep.updated.length}</b> updated · <b>${rep.status_changes.length}</b> confirmed status changes · <b>${rep.unmatched.length}</b> unresolved · <b>${Object.values(rep.missing || {}).reduce((a, x) => a + x.length, 0)}</b> not confirmed by any source${rep.primaries_fixed ? ` · ${rep.primaries_fixed} companies made visible` : ""}${(rep.share_classes_attached || []).length ? ` · ${rep.share_classes_attached.length} share lines attached to their company` : ""}</div>` : ""}
+        ${incomplete.length ? `<div class="tiny" style="margin-top:4px;color:var(--warn)">${incomplete.map(esc).join(" · ")}</div>` : ""}
+        ${Object.keys(defs).length ? `<details class="rp-defs"><summary class="muted">How these counts are defined</summary><dl>${Object.entries(defs).map(([k, v]) => `<dt>${esc(k.replace("_", " ").replace(/^./, c => c.toUpperCase()))}</dt><dd>${esc(v)}</dd>`).join("")}</dl></details>` : ""}
+        ${segs.length > 1 ? `<div class="seg" id="rpseg" style="margin-top:8px;flex-wrap:wrap" role="group" aria-label="Segment"><button class="on" data-seg="">All segments ${(d.total || totalCo).toLocaleString()}</button>${segs.map(x => `<button data-seg="${esc(x.segment)}" ${x.segment === "Unclassified" ? 'title="No source states the segment of these companies"' : ""}>${esc(x.segment.split(" (")[0].replace("Not on the EGX main-market page", "Not on the main-market page"))} ${x.n.toLocaleString()}</button>`).join("")}</div>` : ""}`;
       $("#rpgo", host).onclick = async () => { await api(`/market/${code}/roster/refresh`, { method: "POST" }); d.running = true; paint(); poll(); };
       if ($("#rprep", host)) $("#rprep", host).onclick = () => rosterReport(last.id);
       $$("#rpseg button", host).forEach(b => b.onclick = () => { $$("#rpseg button", host).forEach(x => x.classList.toggle("on", x === b)); onSeg(b.dataset.seg); });
@@ -698,7 +712,15 @@
       ${(r.notes || []).map(n => `<div class="note small" style="margin-top:8px">${esc(n)}</div>`).join("")}
       ${list("Added", r.added, a => `<tr><td><a href="#/c/${a.issuer_id}">${esc(a.name)}</a> <span class="mono tiny">${esc(a.ticker || a.isin || "")}</span></td><td class="tiny muted">${esc(a.exchange)}${a.segment ? " · " + esc(a.segment) : ""}</td><td class="tiny">${esc(a.why)}</td></tr>`)}
       ${list("Confirmed status changes", r.status_changes, x => `<tr><td>${esc(x.name)} <span class="mono tiny">${esc(x.ticker || "")}</span></td><td>${esc(x.to)}</td><td class="tiny muted">${esc(x.evidence)}</td></tr>`)}
-      ${list("Unresolved (not added)", r.unmatched, u => `<tr><td>${esc(u.name)} <span class="mono tiny">${esc(u.ticker || u.isin || u.key || "")}</span></td><td class="tiny muted">${esc(u.source)} · ${esc(u.exchange)}</td><td class="tiny">${esc(u.reason)}</td></tr>`, "Rows found only in one third-party list, or without a stable identifier. Third-party lists also carry delisted securities (e.g. Ezz Steel, delisted from EGX on 13 Mar 2025), so they are not added on their own.")}
+      ${r.sme ? `<h3 style="margin-top:16px">SMEs market (Nile) <span class="muted small">${r.sme.official_rows} rows on the official market watch</span></h3>
+        <div class="tiny muted">The EGX market watch lists the securities that traded in one session; companies without trades or suspended that day are absent, so the segment stays marked partial.</div>
+        <table class="tbl small"><tbody>${r.sme.companies.map(c => `<tr><td><a href="#/c/${esc(c.issuer_id || "")}">${esc(c.name)}</a></td><td class="mono tiny">${esc(c.ticker || "")} ${esc(c.isin || "ISIN not established")}</td><td class="n tiny">close ${c.close ?? ""} · ${c.trades ?? ""} trades</td></tr>`).join("")}
+        ${r.sme.rights.map(x => `<tr><td>${esc(x.name)}</td><td class="tiny">right of <a href="#/c/${esc(x.parent_issuer || "")}">${esc(x.parent)}</a></td><td class="tiny muted">instrument, not a company</td></tr>`).join("")}
+        ${r.sme.tagged_not_on_page.map(x => `<tr><td>${esc(x.name)}</td><td class="mono tiny">${esc(x.ticker)}</td><td class="tiny muted">SMEs market per two current directories; did not trade in the captured session</td></tr>`).join("")}
+        ${r.sme.conflicts.map(x => `<tr><td>${esc(x.name)}</td><td class="mono tiny">${esc(x.ticker)}</td><td class="tiny">${esc(x.note)}</td></tr>`).join("")}</tbody></table>` : ""}
+      ${list("Share lines attached to their company", r.share_classes_attached, x => `<tr><td>${esc(x.line)} <span class="mono tiny">${esc(x.isin)}</span></td><td class="tiny">now a listing of ${esc(x.parent)} (${esc(x.parent_isin)})</td></tr>`, "USD trading lines and preferred lines are share classes of an existing company, not separate companies.")}
+      ${list("Search aliases removed", r.aliases_removed, x => `<tr><td>${esc(x.alias)}</td><td class="tiny muted">${esc(x.issuer_id)} · ${esc(x.why)}</td></tr>`)}
+      ${["missing ticker", "uncertain identity", "unknown segment", "not in any current directory (likely delisted)", undefined].map(cat => list(`Unresolved · ${cat || "other"}`, r.unmatched.filter(u => u.category === cat), u => `<tr><td>${esc(u.name)} <span class="mono tiny">${esc(u.ticker || u.isin || u.key || "")}${u.ticker_from_openfigi ? " · OpenFIGI " + esc(u.ticker_from_openfigi) : ""}</span></td><td class="tiny muted">${esc(u.source)} · ${esc(u.exchange)}</td><td class="tiny">${esc(u.reason)}</td></tr>`, cat === "not in any current directory (likely delisted)" ? "In a third-party list that still carries delisted securities, but in no current directory (e.g. Ezz Steel, delisted from EGX on 13 Mar 2025). Not added." : "Not added until identified.")).join("")}
       ${Object.entries(r.missing || {}).map(([ex, rows]) => list(`Not confirmed by any source this run · ${ex}`, rows, m => `<tr><td>${esc(m.name)} <span class="mono tiny">${esc(m.ticker || m.isin || "")}</span></td><td class="tiny muted">kept as listed - a missing row is not evidence of delisting</td></tr>`)).join("")}
       ${list("Tickers awaiting an ISIN check", (r.ticker_candidates || []), x => `<tr><td>${esc(x.name || "")}</td><td class="mono tiny">${esc(x.candidate || "")}</td><td class="tiny muted">${esc(x.note || "")}</td></tr>`)}
       ${list("Updated", r.updated, u => `<tr><td>${esc(u.name)} <span class="mono tiny">${esc(u.ticker || "")}</span></td><td class="tiny">${esc(u.fields.join(", "))}</td></tr>`)}`;
@@ -742,7 +764,7 @@
             For example, a latest price of 110 against a previous close of 100 is <b>+10%</b>.
             <p>Delayed quotes (about 15 minutes) compare today's latest trade with the last session's close; end-of-day quotes compare that session's close with the session before it. The session date is shown under the price.</p>
             <p>The previous close is the provider's own, on the same basis as the price, so share splits do not create false moves. With no meaningful previous close (missing or zero) the change is shown as unavailable. Quotes from an older session are listed after today's movers and never lead them. Movement since the last refresh is a different figure and is never shown as change.</p></div></div>
-        <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} roster: ${esc(e.roster_source || "not retrieved")}${e.roster_at ? " (" + fmt.date(e.roster_at) + ")" : ""}`).join(" · ")}</span><span><span class="reordered" id="reord"></span> <button class="btn sm ghost" id="dirmore" hidden>Show more</button></span></div></div>
+        <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} main list: ${esc(e.roster_source || "not retrieved")}${e.roster_at ? ` · company list last checked ${fmt.when(e.roster_at)}` : ""}`).join(" · ")}</span><span><span class="reordered" id="reord"></span> <button class="btn sm ghost" id="dirmore" hidden>Show more</button></span></div></div>
         <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:10px"><h2>News &amp; announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews"></div></div></div>`;
     $("#mjob").onclick = () => openMarketJob(code, m, { q: st.q, ex: st.ex, cov: st.cov });
     $("#mrefresh").onclick = async () => { const r = await api(`/market/${code}/refresh`, { method: "POST" }); runView.show(r.run_id); activity.poll(); };
@@ -787,7 +809,8 @@
         html += rowHTML(c);
       }
       if (reset) $("#dirbody").innerHTML = html; else $("#dirbody").insertAdjacentHTML("beforeend", html);
-      $("#dircount").textContent = `${r.total.toLocaleString()} companies${st.q ? ` matching “${st.q}”` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
+      const filtered = st.q || st.ex || st.cov || st.seg;
+      $("#dircount").textContent = `${filtered ? `Showing ${r.total.toLocaleString()} of ${total.toLocaleString()} companies` : `${r.total.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
       off += r.rows.length; $("#dirmore").hidden = off >= r.total;
       $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = "#/c/" + tr.dataset.c; });
       paintSort();

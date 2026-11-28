@@ -1,0 +1,25 @@
+{
+  "source": "EGX Today's Market Watch - SMEs Market tab",
+  "url": "https://www.egx.com.eg/en/nilex.aspx",
+  "session": "2026-11-26",
+  "captured": "2026-11-28",
+  "how": "Transcribed from the user's browser screenshot of the official page (the site serves a script challenge to scripted and automated clients). Closes agree with Yahoo's 26 Nov 2026 daily closes for the eight tickers Yahoo carries.",
+  "scope": "Market watch: securities that traded in the session. Companies without trades or suspended that day are not listed, so this is not a complete roster.",
+  "columns": ["name", "prev_close", "close", "change_pct", "value_egp", "volume", "trades", "market_cap_egp_m"],
+  "rows": [
+    ["REKAZ Financial Holding", 4.030, 4.030, 0.00, 91367.12, 23158, 42, 81],
+    ["International Business Corporation For Trading and Agencies", 10.430, 10.190, -2.30, 465436.76, 46118, 84, 248],
+    ["Barbary Investment Group ( BIG)", 0.203, 0.201, -0.99, 302551.49, 1498359, 142, 66],
+    ["UTOPIA", 81.270, 83.660, 2.94, 506398.48, 6144, 65, 251],
+    ["Novida for Investment and Technology", 2.280, 2.320, 1.75, 270448.20, 115624, 91, 69],
+    ["Al Fanar Contracting Construction Trade Import And Export Co", 9.720, 9.500, -2.26, 361562.04, 37701, 72, 152],
+    ["First Investment Company And Real Estate Development", 5.240, 4.980, -4.96, 326003.13, 65353, 49, 68],
+    ["Integrated Engineering Group S.A.E", 0.360, 0.366, 1.67, 20593266.32, 56095524, 1307, 183],
+    ["Vertika for Industry & Trade", 3.600, 3.850, 6.94, 2312865.06, 594981, 304, 99],
+    ["Arab Development & Real Estate Investment", 12.930, 12.830, -0.77, 34383422.64, 2660811, 218, 902],
+    ["Union Pharmacist Company For Medical Services and Investment", 9.150, 9.370, 2.40, 164499.60, 17562, 62, 128],
+    ["Fitness Prime", 0.918, 0.903, -1.63, 285674.46, 316476, 37, 148],
+    ["Heibco for commercial investments & real estate development", 10.750, 10.610, -1.30, 9981361.18, 952735, 533, 764],
+    ["Subscription Rights Of Integrated Engineering Group S.A.E -3", 0.223, 0.224, 0.45, 3149690.47, 14073154, 568, 90]
+  ]
+}

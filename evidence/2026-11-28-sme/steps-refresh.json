@@ -1,0 +1,14 @@
+[{"viewport":[1440,1000]},
+ {"open":"#/m/EG"},{"reload":true},{"until":"document.querySelector('#rpgo') && !document.querySelector('#rpgo').disabled","timeout":40000},{"wait":600},
+ {"eval":"window.__before=document.querySelector('#rosterpanel .rp-head').innerText;document.querySelector('#rpgo').click();'clicked Refresh company list'","label":"refresh"},
+ {"until":"document.querySelector('#rpgo') && document.querySelector('#rpgo').disabled","timeout":10000},
+ {"until":"document.querySelector('#rpgo') && !document.querySelector('#rpgo').disabled","timeout":240000},{"wait":1200},
+ {"eval":"document.querySelector('#rosterpanel').innerText.split(String.fromCharCode(10)).filter(l=>/Last check|Last checked|SMEs|segments|companies/.test(l)).join(' / ')","label":"after second run"},
+ {"eval":"document.querySelector('#rosterpanel').scrollIntoView();window.scrollBy(0,-90);'ok'"},
+ {"shot":"eg-company-list-after-refresh"},
+ {"eval":"[...document.querySelectorAll('.row.between.small.muted span')][0].innerText","label":"directory footer"},
+ {"click":"#rprep"},{"until":"document.querySelector('#drawer-body table')","timeout":15000},{"wait":800},
+ {"eval":"[...document.querySelectorAll('#drawer-body h3')].map(h=>h.innerText.replace(String.fromCharCode(10),' ')).join(' | ')","label":"report sections"},
+ {"shot":"eg-reconciliation-report"},
+ {"eval":"document.querySelector('#drawer-body').scrollTop=900;'ok'"},{"wait":300},{"shot":"eg-reconciliation-report-unresolved"}
+]

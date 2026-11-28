@@ -1,0 +1,695 @@
+{
+ "market": "EG",
+ "sources": [
+  {
+   "source": "egx-page",
+   "kind": "official",
+   "ok": true,
+   "rows": 265,
+   "url": "https://www.egx.com.eg/en/ListedStocks.aspx",
+   "as_of": "2026-11-28 09:43 UTC (saved file EGX-ListedStocks-en-2026-11-26.html)"
+  },
+  {
+   "source": "egx-sme-page",
+   "kind": "official (session market watch)",
+   "ok": true,
+   "rows": 14,
+   "url": "https://www.egx.com.eg/en/nilex.aspx",
+   "as_of": "session 2026-11-26 (EGX-SME-capture-2026-11-26.json)"
+  },
+  {
+   "source": "twelvedata",
+   "kind": "third-party",
+   "ok": true,
+   "rows": 264,
+   "url": "https://api.twelvedata.com/stocks?exchange=EGX",
+   "as_of": "2026-11-28T13:53:57Z"
+  },
+  {
+   "source": "stockanalysis",
+   "kind": "third-party",
+   "ok": true,
+   "rows": 231,
+   "url": "https://stockanalysis.com/list/egyptian-stock-exchange/",
+   "as_of": "2026-11-28T13:53:58Z"
+  },
+  {
+   "source": "egxbot",
+   "kind": "identity directory",
+   "ok": true,
+   "rows": 304,
+   "url": "https://egxbot.com/en/stocks",
+   "as_of": "cached copy from 2026-11-28 13:51 UTC"
+  },
+  {
+   "source": "startamarkets",
+   "kind": "identity directory",
+   "ok": true,
+   "rows": 256,
+   "url": "https://startamarkets.com/companies",
+   "as_of": "cached copy from 2026-11-28 13:51 UTC"
+  }
+ ],
+ "added": [
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6462,
+   "issuer_id": "EG-EGS521T1C016",
+   "ticker": "RKAZ",
+   "isin": "EGS521T1C016",
+   "name": "REKAZ Financial Holding",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6463,
+   "issuer_id": "EG-EGS550K1C019",
+   "ticker": "IBCT",
+   "isin": "EGS550K1C019",
+   "name": "International Business Corporation For Trading and Agencies",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6464,
+   "issuer_id": "EG-EGS551D1C017",
+   "ticker": "BIGP",
+   "isin": "EGS551D1C017",
+   "name": "Barbary Investment Group ( BIG)",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6465,
+   "issuer_id": "EG-EGS655Y1C017",
+   "ticker": "UTOP",
+   "isin": "EGS655Y1C017",
+   "name": "UTOPIA",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6466,
+   "issuer_id": "EG-EGS745W1C011",
+   "ticker": "AMPI",
+   "isin": "EGS745W1C011",
+   "name": "Novida for Investment and Technology",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6467,
+   "issuer_id": "EG-EGS221U1C016",
+   "ticker": "FNAR",
+   "isin": "EGS221U1C016",
+   "name": "Al Fanar Contracting Construction Trade Import And Export Co",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6468,
+   "issuer_id": "EG-EGS65AL1C010",
+   "ticker": "FIRE",
+   "isin": "EGS65AL1C010",
+   "name": "First Investment Company And Real Estate Development",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6469,
+   "issuer_id": "EG-EGS3E3B1C014",
+   "ticker": "INEG",
+   "isin": "EGS3E3B1C014",
+   "name": "Integrated Engineering Group S.A.E",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6470,
+   "issuer_id": "EG-EGS65AN1C018",
+   "ticker": "ADRI",
+   "isin": "EGS65AN1C018",
+   "name": "Arab Development & Real Estate Investment",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6471,
+   "issuer_id": "EG-EGS3I1D1C015",
+   "ticker": "UPMS",
+   "isin": "EGS3I1D1C015",
+   "name": "Union Pharmacist Company For Medical Services and Investment",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6472,
+   "issuer_id": "EG-EGS774M1C017",
+   "ticker": "FTNS",
+   "isin": "EGS774M1C017",
+   "name": "Fitness Prime",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6473,
+   "issuer_id": "EG-EGS23OD1C015",
+   "ticker": "HBCO",
+   "isin": "EGS23OD1C015",
+   "name": "Heibco for commercial investments & real estate development",
+   "segment": "SMEs market (Nile)",
+   "why": "official EGX SMEs market watch (session 2026-11-26); ticker via egxbot (exact EGX name); ISIN via Twelve Data + OpenFIGI"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6474,
+   "issuer_id": "EG-T-BIDI",
+   "ticker": "BIDI",
+   "isin": null,
+   "name": "El Badr Investment and Development - BID",
+   "segment": "SMEs market (Nile)",
+   "why": "SMEs market per egxbot and startamarkets (both current); not on the official market watch of 2026-11-26 (no trades that session or suspended)"
+  },
+  {
+   "exchange": "EG-EGX",
+   "listing_id": 6475,
+   "issuer_id": "EG-T-MISR",
+   "ticker": "MISR",
+   "isin": null,
+   "name": "MISR Intercontinental for Granite & Marble",
+   "segment": "SMEs market (Nile)",
+   "why": "SMEs market per egxbot and startamarkets (both current); not on the official market watch of 2026-11-26 (no trades that session or suspended)"
+  }
+ ],
+ "updated": [],
+ "status_changes": [],
+ "aliases": 1,
+ "unmatched": [
+  {
+   "source": "egxbot",
+   "exchange": "EG-EGX",
+   "ticker": "MKIT",
+   "name": "MKIT",
+   "category": "uncertain identity",
+   "reason": "tagged SMEs market by one directory only, no name in a second current directory and not on the market watch - not added"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS21451C017",
+   "ticker": null,
+   "name": "Delta Construction & Rebuilding",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS30301C013",
+   "ticker": null,
+   "name": "Souhag National Food Industries",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)",
+   "ticker_from_openfigi": "SNFI"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS30AJ1C016",
+   "ticker": null,
+   "name": "International Dry Ice Company- ",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS32131C012",
+   "ticker": null,
+   "name": "Nile Cotton Ginning",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS38311C014",
+   "ticker": null,
+   "name": "Paint & Chemicals Industries (P",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS38461C017",
+   "ticker": null,
+   "name": "Advanced Pharmaceutical Packagi",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3A0A1C016",
+   "ticker": null,
+   "name": "Modern Shorouk Printing & Packa",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3C181C012",
+   "ticker": null,
+   "name": "Suez Cement",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3C251C013",
+   "ticker": null,
+   "name": "Ezz Steel",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)",
+   "ticker_from_openfigi": "ESRS"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3C311C015",
+   "ticker": null,
+   "name": "Torah Cement",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3D041C017",
+   "ticker": null,
+   "name": "EL Ezz Aldekhela Steel  -   Ale",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3E071C013",
+   "ticker": null,
+   "name": "EGS3E071C013.EGP",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)",
+   "ticker_from_openfigi": "ACRO"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3H051C012",
+   "ticker": null,
+   "name": "Alexandria Cement",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS3J041C011",
+   "ticker": null,
+   "name": "Modern Company for water proofi",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS47021C018",
+   "ticker": null,
+   "name": "United Arab Shipping",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS48271C018",
+   "ticker": null,
+   "name": "Egypt - South Africa for Commun",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS60171C013",
+   "ticker": null,
+   "name": "National Bank Of Kuwait- Egypt-",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS659O1C015",
+   "ticker": null,
+   "name": "MISR Kuwait Investment & Trading Co.",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)",
+   "ticker_from_openfigi": "MKIT"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS69071C016",
+   "ticker": null,
+   "name": "The Holding Company for Financi",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)",
+   "ticker_from_openfigi": "LKGP"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS70011C019",
+   "ticker": null,
+   "name": "Egyptian International Tourism ",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "twelvedata",
+   "exchange": "EG-EGX",
+   "isin": "EGS74081C018",
+   "ticker": null,
+   "name": "Global Telecom Holding",
+   "reason": "in one third-party list only (not on the official list, not corroborated) - not added; may be delisted, suspended or newly listed",
+   "category": "not in any current directory (likely delisted)"
+  },
+  {
+   "source": "stockanalysis",
+   "exchange": "EG-EGX",
+   "ticker": "FAITA",
+   "name": "Faisal Islamic Bank of Egypt",
+   "reason": "no ISIN on the provider profile - not linked or added",
+   "category": "uncertain identity"
+  },
+  {
+   "source": "stockanalysis",
+   "exchange": "EG-EGX",
+   "ticker": "MAAL",
+   "name": "Marseille Almasreia Alkhalegeya For Holding Investment SAE",
+   "reason": "no ISIN on the provider profile - not linked or added",
+   "category": "uncertain identity"
+  }
+ ],
+ "missing": {},
+ "primaries_fixed": 14,
+ "counts": {
+  "EG-EGX": {
+   "issuers": 272,
+   "listings": 275,
+   "listed": 275,
+   "inactive": 0,
+   "drs": 0,
+   "classes": 3,
+   "no_ticker": 33,
+   "instruments_sme_page": {
+    "equity": 13,
+    "right": 1
+   },
+   "segments": {
+    "Main market": 257,
+    "SMEs market (Nile)": 15
+   },
+   "instruments_in_main_source": {
+    "equity": 259,
+    "fund": 3,
+    "preferred": 1,
+    "right": 2
+   }
+  }
+ },
+ "secondary_only": [],
+ "notes": [],
+ "check_id": 8,
+ "aliases_removed": [
+  {
+   "issuer_id": "EG-EGS38161C013",
+   "alias": "Universal Electronics Inc.",
+   "evidence": "{\"source\": \"twelvedata\", \"url\": \"https://api.twelvedata.com/stocks?exchange=EGX\", \"at\": \"2026-11-28T10:21:48Z\"}",
+   "why": "the provider name is another company's name"
+  }
+ ],
+ "share_classes_attached": [
+  {
+   "listing_id": 190,
+   "isin": "EGS60322C012",
+   "line": "Faisal Islamic Bank of Egypt - In US Dollars",
+   "from_issuer": "EG-EGS60322C012",
+   "parent": "Faisal Islamic Bank of Egypt - In EGP",
+   "parent_isin": "EGS60321C014"
+  },
+  {
+   "listing_id": 283,
+   "isin": "EGS73541P048",
+   "line": "QALA For Financial Investments - Preferred Shares",
+   "from_issuer": "EG-EGS73541P048",
+   "parent": "QALAA For Financial Investments",
+   "parent_isin": "EGS73541C012"
+  },
+  {
+   "listing_id": 295,
+   "isin": "EGS67032C010",
+   "line": "Saudi Egyptian Investment & Finance $",
+   "from_issuer": "EG-EGS67032C010",
+   "parent": "Saudi Egyptian Investment & Finance",
+   "parent_isin": "EGS67031C012"
+  }
+ ],
+ "sme": {
+  "official_rows": 14,
+  "companies": [
+   {
+    "name": "REKAZ Financial Holding",
+    "ticker": "RKAZ",
+    "isin": "EGS521T1C016",
+    "listing_id": 6462,
+    "issuer_id": "EG-EGS521T1C016",
+    "close": 4.03,
+    "trades": 42
+   },
+   {
+    "name": "International Business Corporation For Trading and Agencies",
+    "ticker": "IBCT",
+    "isin": "EGS550K1C019",
+    "listing_id": 6463,
+    "issuer_id": "EG-EGS550K1C019",
+    "close": 10.19,
+    "trades": 84
+   },
+   {
+    "name": "Barbary Investment Group ( BIG)",
+    "ticker": "BIGP",
+    "isin": "EGS551D1C017",
+    "listing_id": 6464,
+    "issuer_id": "EG-EGS551D1C017",
+    "close": 0.201,
+    "trades": 142
+   },
+   {
+    "name": "UTOPIA",
+    "ticker": "UTOP",
+    "isin": "EGS655Y1C017",
+    "listing_id": 6465,
+    "issuer_id": "EG-EGS655Y1C017",
+    "close": 83.66,
+    "trades": 65
+   },
+   {
+    "name": "Novida for Investment and Technology",
+    "ticker": "AMPI",
+    "isin": "EGS745W1C011",
+    "listing_id": 6466,
+    "issuer_id": "EG-EGS745W1C011",
+    "close": 2.32,
+    "trades": 91
+   },
+   {
+    "name": "Al Fanar Contracting Construction Trade Import And Export Co",
+    "ticker": "FNAR",
+    "isin": "EGS221U1C016",
+    "listing_id": 6467,
+    "issuer_id": "EG-EGS221U1C016",
+    "close": 9.5,
+    "trades": 72
+   },
+   {
+    "name": "First Investment Company And Real Estate Development",
+    "ticker": "FIRE",
+    "isin": "EGS65AL1C010",
+    "listing_id": 6468,
+    "issuer_id": "EG-EGS65AL1C010",
+    "close": 4.98,
+    "trades": 49
+   },
+   {
+    "name": "Integrated Engineering Group S.A.E",
+    "ticker": "INEG",
+    "isin": "EGS3E3B1C014",
+    "listing_id": 6469,
+    "issuer_id": "EG-EGS3E3B1C014",
+    "close": 0.366,
+    "trades": 1307
+   },
+   {
+    "name": "Vertika for Industry & Trade",
+    "ticker": "VERT",
+    "isin": "EGS74801C019",
+    "listing_id": 6416,
+    "issuer_id": "EG-EGS74801C019",
+    "close": 3.85,
+    "trades": 304
+   },
+   {
+    "name": "Arab Development & Real Estate Investment",
+    "ticker": "ADRI",
+    "isin": "EGS65AN1C018",
+    "listing_id": 6470,
+    "issuer_id": "EG-EGS65AN1C018",
+    "close": 12.83,
+    "trades": 218
+   },
+   {
+    "name": "Union Pharmacist Company For Medical Services and Investment",
+    "ticker": "UPMS",
+    "isin": "EGS3I1D1C015",
+    "listing_id": 6471,
+    "issuer_id": "EG-EGS3I1D1C015",
+    "close": 9.37,
+    "trades": 62
+   },
+   {
+    "name": "Fitness Prime",
+    "ticker": "FTNS",
+    "isin": "EGS774M1C017",
+    "listing_id": 6472,
+    "issuer_id": "EG-EGS774M1C017",
+    "close": 0.903,
+    "trades": 37
+   },
+   {
+    "name": "Heibco for commercial investments & real estate development",
+    "ticker": "HBCO",
+    "isin": "EGS23OD1C015",
+    "listing_id": 6473,
+    "issuer_id": "EG-EGS23OD1C015",
+    "close": 10.61,
+    "trades": 533
+   }
+  ],
+  "rights": [
+   {
+    "name": "Subscription Rights Of Integrated Engineering Group S.A.E -3",
+    "parent": "Integrated Engineering Group S.A.E",
+    "parent_listing": 6469,
+    "parent_issuer": "EG-EGS3E3B1C014",
+    "close": 0.224,
+    "session": "2026-11-26",
+    "note": "subscription right: an instrument of its issuer, not a company"
+   }
+  ],
+  "added": 14,
+  "linked": 1,
+  "tagged_not_on_page": [
+   {
+    "ticker": "BIDI",
+    "name": "El Badr Investment and Development - BID",
+    "listing_id": 6474
+   },
+   {
+    "ticker": "MISR",
+    "name": "MISR Intercontinental for Granite & Marble",
+    "listing_id": 6475
+   }
+  ],
+  "conflicts": [
+   {
+    "ticker": "MAAL",
+    "name": "Egyptian Gulf Marseilia For Real Estate Investment",
+    "note": "tagged SMEs market by egxbot, but listed on the official EGX main-market page - official list kept"
+   },
+   {
+    "ticker": "FERC",
+    "name": "FERCHEM MISR CO. FOR FERTILLIZERS & CHEMICALS",
+    "note": "tagged SMEs market by egxbot, but listed on the official EGX main-market page - official list kept"
+   }
+  ]
+ },
+ "ticker_candidates": [
+  {
+   "listing_id": 329,
+   "name": "Valmore Holding",
+   "candidate": "VLMR",
+   "source": "stockanalysis",
+   "note": "name match; the ticker is assigned only after the ISIN check (price service resolver)"
+  },
+  {
+   "listing_id": 329,
+   "name": "Valmore Holding",
+   "candidate": "VLMRA",
+   "source": "stockanalysis",
+   "note": "name match; the ticker is assigned only after the ISIN check (price service resolver)"
+  },
+  {
+   "listing_id": 294,
+   "name": "Saudi Egyptian Investment & Finance",
+   "candidate": "SEIGA",
+   "source": "stockanalysis",
+   "note": "name match; the ticker is assigned only after the ISIN check (price service resolver)"
+  },
+  {
+   "listing_id": 294,
+   "name": "Saudi Egyptian Investment & Finance",
+   "candidate": "SEIG",
+   "source": "stockanalysis",
+   "note": "name match; the ticker is assigned only after the ISIN check (price service resolver)"
+  },
+  {
+   "listing_id": 312,
+   "name": "Tanmiya for Real Estate Investment",
+   "candidate": "TANM",
+   "source": "stockanalysis",
+   "note": "name match; the ticker is assigned only after the ISIN check (price service resolver)"
+  }
+ ],
+ "seconds": 23.7,
+ "coverage": {
+  "complete": false,
+  "segments": [
+   {
+    "segment": "Main market",
+    "complete": true,
+    "basis": "official EGX listed-stocks page (2026-11-28 09:43 UTC (saved file EGX-ListedStocks-en-2026-11-26.html))"
+   },
+   {
+    "segment": "SMEs market (Nile)",
+    "complete": false,
+    "basis": "official SMEs market watch (session 2026-11-26 (EGX-SME-capture-2026-11-26.json)): 13 companies that traded that session, +2 SME companies from two current directories; the official page lists only traded securities, so companies without trades or suspended can be missing"
+   }
+  ]
+ },
+ "ok": true
+}

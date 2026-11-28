@@ -108,6 +108,93 @@ class Reconcile(unittest.TestCase):
         self.assertIn("does not say which", x["status_note"])
 
 
+    def test_sme_market_watch_import(self):
+        """Official SMEs market-watch rows: identity from the directories, ISIN via Twelve Data + OpenFIGI, the right
+        linked to its issuer (not a company), the official close stored as the session quote."""
+        sme = [row(source="egx-sme-page", key="integrated engineering group s.a.e", name="Integrated Engineering Group S.A.E", segment="SMEs market (Nile)",
+                   url="https://www.egx.com.eg/en/nilex.aspx", session="2026-11-26", close=0.366, prev_close=0.36, trades=1307),
+               row(source="egx-sme-page", key="RIGHT:x", name="Subscription Rights Of Integrated Engineering Group S.A.E -3", instrument="right", parent="Integrated Engineering Group S.A.E",
+                   segment="SMEs market (Nile)", url="u", session="2026-11-26", close=0.224, prev_close=0.223),
+               row(source="egx-sme-page", key="nobody", name="Unknown Nile Co", segment="SMEs market (Nile)", url="u", session="2026-11-26", close=1.0)]
+        bot = [row(source="egxbot", ticker="INEG", name="Integrated Engineering Group S.A.E", segment="SMEs market (Nile)", status=None)]
+        sta = [row(source="startamarkets", ticker="INEG", name="Integrated Engineering Group", name_ar="المجموعة المتكاملة للاعمال الهندسية")]
+        td = [row(source="twelvedata", isin="EGS3E3B1C014", name="Integrated Engineering Group")]
+        with mock.patch.object(rosters, "figi_tickers", lambda isins: {"EGS3E3B1C014": {"ticker": "INEG"}}):
+            r = self.run_with([("egx-page", [row(source="egx-page", isin="EGS38351C010", name="Memphis Pharmaceuticals"), row(source="egx-page", isin="EGS69111C011", name="T M G Holding")], "official"),
+                               ("egx-sme-page", sme, "official (session market watch)"), ("twelvedata", td, "third-party"),
+                               ("egxbot", bot, "identity directory"), ("startamarkets", sta, "identity directory")])
+        self.assertIsNone(r.get("error"), r.get("error"))
+        x = db.row("SELECT * FROM listing WHERE isin='EGS3E3B1C014'")
+        self.assertEqual((x["ticker"], x["segment"]), ("INEG", "SMEs market (Nile)"))
+        self.assertEqual(db.scalar("SELECT COUNT(*) FROM issuer"), 3)                               # the right is not a company
+        self.assertEqual(r["sme"]["rights"][0]["parent_listing"], x["id"])
+        self.assertEqual(db.scalar("SELECT price FROM quote_latest WHERE listing_id=?", (x["id"],)), 0.366)
+        self.assertEqual(db.scalar("SELECT trade_date FROM quote_latest WHERE listing_id=?", (x["id"],)), "2026-11-26")
+        from app import server
+        self.assertEqual(server.search_companies("المتكاملة")[0]["isin"], "EGS3E3B1C014")         # Arabic name searchable
+        self.assertEqual([u["category"] for u in r["unmatched"] if u["name"] == "Unknown Nile Co"], ["missing ticker"])
+        self.assertFalse(r["coverage"]["complete"])                                                  # traded-only page: partial
+        self.assertEqual(r["counts"]["EG-EGX"]["segments"].get("SMEs market (Nile)"), 1)
+
+    def test_usd_and_preferred_lines_attach_to_their_company(self):
+        con = db.conn()
+        t = db.now_iso()
+        for iid, isin, name, st in (("EG-EGS60321C014", "EGS60321C014", "Faisal Islamic Bank of Egypt - In EGP", "Ordinary shares"),
+                                    ("EG-EGS60322C012", "EGS60322C012", "Faisal Islamic Bank of Egypt - In US Dollars", "Ordinary shares - USD trading line")):
+            con.execute("INSERT INTO issuer(id,market,name,kind,created_at,updated_at) VALUES(?,?,?,'operating',?,?)", (iid, "EG", name, t, t))
+            con.execute("INSERT INTO listing(issuer_id,exchange_code,isin,name,sec_type,currency,roster_key,first_seen,last_seen,is_primary,segment) VALUES(?,?,?,?,?,'EGP',?,?,?,1,'Main market')",
+                        (iid, "EG-EGX", isin, name, st, "EG:EGX:" + isin, t, t))
+        con.commit()
+        r = {}
+        rosters.egx_share_classes(con, r, t)
+        x = db.row("SELECT * FROM listing WHERE isin='EGS60322C012'")
+        self.assertEqual((x["issuer_id"], x["is_primary"], x["currency"]), ("EG-EGS60321C014", 0, "USD"))
+        self.assertEqual(len(r["share_classes_attached"]), 1)
+        self.assertIsNotNone(db.scalar("SELECT 1 FROM issuer WHERE id='EG-EGS60322C012'"))            # nothing deleted
+
+    def test_provider_name_of_another_company_is_not_an_alias(self):
+        con = db.conn()
+        t = db.now_iso()
+        con.execute("INSERT INTO issuer(id,market,name,kind,created_at,updated_at) VALUES('US-51143','US','INTERNATIONAL BUSINESS MACHINES CORP','operating',?,?)", (t, t))
+        rosters._names.clear()
+        self.assertTrue(rosters._clashes(con, "EG-EGS38351C010", "International Business Machines Corporation"))
+        self.assertFalse(rosters._clashes(con, "EG-EGS38351C010", "Memphis Pharmaceuticals & Chemical Industries"))
+
+
+class SmePage(unittest.TestCase):
+    def test_saved_page_and_capture(self):
+        d = tempfile.mkdtemp()
+        html = ('<html><body><span>26/11/2026</span><table><tr><th>Security</th></tr>'
+                '<tr><td><a href="/en/stocks.aspx?ISIN=EGS74801C019">Vertika for Industry &amp; Trade</a></td><td>3.600</td><td>3.850</td><td>6.94</td><td>2,312,865.06</td><td>594,981</td><td>304</td><td>99</td></tr>'
+                '<tr><td><a href="#">Subscription Rights Of Integrated Engineering Group S.A.E -3</a></td><td>0.223</td><td>0.224</td><td>0.45</td><td>3,149,690.47</td><td>14,073,154</td><td>568</td><td>90</td></tr></table></body></html>')
+        with open(os.path.join(d, "EGX-SME-2026-11-26.html"), "w", encoding="utf-8") as f:
+            f.write(html)
+        with mock.patch.object(rosters, "INBOX", d):
+            rs = rosters.src_egx_sme_page()
+        self.assertEqual([(r["isin"], r["instrument"], r["close"]) for r in rs], [("EGS74801C019", "equity", 3.85), (None, "right", 0.224)])
+        self.assertEqual(rs[0]["session"], "2026-11-26")
+        self.assertEqual(rs[1]["parent"], "Integrated Engineering Group S.A.E")
+        import shutil
+        d2 = tempfile.mkdtemp()
+        shutil.copy(os.path.join(ROOT, "reports", "EGX-SME-capture-2026-11-26.json"), d2)
+        with mock.patch.object(rosters, "INBOX", d2):
+            rs = rosters.src_egx_sme_page()
+        self.assertEqual(len(rs), 14)
+        self.assertEqual(sum(r["instrument"] == "right" for r in rs), 1)
+
+
+class NewsRelevance(unittest.TestCase):
+    def test_buckets(self):
+        from app import newsrank as n
+        self.assertEqual(n.classify("Arab Development (ADRI.CA) - Disclosure Form", "announcement")[0], "disclosure")
+        self.assertEqual(n.classify("Fawry records EGP 2.4bn consolidated revenues in Q1-26", "news", "mubasher-EGX")[0], "markets")
+        self.assertEqual(n.classify("Budz has a bountiful menu, from pizzas to brews", "news", "enterprise-eg")[0], "offtopic")
+        self.assertEqual(n.classify("Laki Tasi steps from the rugby pitch to the gridiron", "news", "gnews-tadawul")[0], "offtopic")
+        self.assertEqual(n.classify("Tasi Boots - FloWrestling", "news", "gnews-tadawul")[0], "offtopic")
+        self.assertEqual(n.classify("Closing Bell: Saudi Arabia's TASI closes 0.11% lower at 10,253", "news", "gnews-tadawul")[0], "markets")
+        self.assertEqual(n.classify("Barclays puts UAE retail arm up for sale", "news", "thenational-business")[0], "general")
+
+
 class Primaries(unittest.TestCase):
     def test_class_only_issuer_becomes_visible(self):
         path = db.DB_PATH

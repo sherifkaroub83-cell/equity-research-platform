@@ -120,9 +120,10 @@ def coverage_counts(market):
 
 LISTED = "(l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2))"
 EXCHANGE_SQL = f"""SELECT e.*, (SELECT COUNT(DISTINCT l.issuer_id) FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=e.code AND {LISTED}) listings,
-                    (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code) roster_at,
-                    (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code ORDER BY s.retrieved_at DESC LIMIT 1) roster_source,
-                    (SELECT s.url FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code ORDER BY s.retrieved_at DESC LIMIT 1) roster_url,
+                    COALESCE((SELECT MAX(finished_at) FROM roster_check WHERE market=e.market AND ok=1),
+                             (SELECT MAX(s.retrieved_at) FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code)) roster_at,
+                    (SELECT s.label FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code GROUP BY s.provider ORDER BY COUNT(*) DESC, MAX(s.retrieved_at) DESC LIMIT 1) roster_source,
+                    (SELECT s.url FROM listing l JOIN source_record s ON s.id=l.roster_source_id WHERE l.exchange_code=e.code GROUP BY s.provider ORDER BY COUNT(*) DESC, MAX(s.retrieved_at) DESC LIMIT 1) roster_url,
                     (SELECT COUNT(*) FROM listing l JOIN issuer i ON i.id=l.issuer_id WHERE l.exchange_code=e.code AND i.market<>e.market) cross_listings
                     FROM exchange e WHERE e.market=? ORDER BY e.code"""
 
@@ -158,7 +159,9 @@ def dir_where(market=None, q=None, exchange=None, coverage=None, segment=None):
                          OR EXISTS (SELECT 1 FROM listing lx WHERE lx.issuer_id=i.id AND (UPPER(lx.ticker) LIKE UPPER(?) OR UPPER(lx.isin) LIKE UPPER(?)))
                          OR EXISTS (SELECT 1 FROM issuer_alias a WHERE a.issuer_id=i.id AND snorm(a.alias) LIKE ?))""")
         args += [f"%{nq}%", f"%{nq}%", f"%{nq}%", f"{q.strip()}%", f"{q.strip()}%", f"%{nq}%"]
-    if segment:
+    if segment == "Unclassified":
+        where.append("l.segment IS NULL")        # no segment stated by any source - kept visible under its own filter
+    elif segment:
         where.append("l.segment=?")
         args.append(segment)
     return " AND ".join(where), args
@@ -334,7 +337,7 @@ def api_history_status(iid: str, queue: int = 0):
 
 # ---------------------------------------------------------------- company lists (directory reconciliation)
 UNIVERSE = {
-    "EG": "Companies listed on the Egyptian Exchange: main market (official EGX list) and SMEs market (Nile) where verified. Ordinary shares, USD trading lines and preferred lines are listings of the same company.",
+    "EG": "Companies listed on the Egyptian Exchange: main market (official EGX listed-stocks page) and SMEs market (Nile) (official EGX SMEs market watch, browser-saved, plus companies two current directories place there). USD trading lines and preferred lines are listings of the same company; subscription rights are instruments of their issuer.",
     "SA": "Companies listed on the Saudi Exchange: Main Market and Nomu - Parallel Market (official Saudi Exchange list).",
     "AE": "Companies listed on ADX, DFM and Nasdaq Dubai. DFM and Nasdaq Dubai from DFM's official directory; ADX from third-party lists (its own list is token-protected).",
     "US": "Companies with a primary listing on Nasdaq (Global Select, Global Market, Capital Market), NYSE, NYSE American, NYSE Arca, Cboe BZX and IEX (official NasdaqTrader directory), including depositary receipts and limited partnerships. Each company is shown once; other share classes are listings of the same company.",
@@ -346,9 +349,11 @@ NOT_COMPANIES = "Funds, ETFs, REITs (as funds), preferred shares, rights, warran
 def api_roster(code: str):
     code = _market(code)
     st = rosters.status(code)
-    return j({**st, "counts": rosters.counts(code), "universe": UNIVERSE[code], "not_companies": NOT_COMPANIES,
-              "segments": db.rows("""SELECT l.exchange_code, COALESCE(l.segment,'') segment, COUNT(DISTINCT l.issuer_id) n FROM listing l JOIN issuer i ON i.id=l.issuer_id
-                                     WHERE substr(l.exchange_code,1,2)=? AND (l.is_primary=1 OR i.market<>substr(l.exchange_code,1,2)) GROUP BY 1,2 ORDER BY 1,3 DESC""", (code,))})
+    segs = db.rows(f"""SELECT COALESCE(l.segment,'Unclassified') segment, COUNT(DISTINCT i.id) n FROM issuer i JOIN listing l ON l.issuer_id=i.id
+                        WHERE {dir_where(code)[0]} GROUP BY 1 ORDER BY 2 DESC""", dir_where(code)[1])
+    last = st.get("last") or {}
+    return j({**st, "counts": rosters.counts(code), "count_defs": rosters.COUNT_DEFS, "universe": UNIVERSE[code], "not_companies": NOT_COMPANIES,
+              "segments": segs, "total": sum(x["n"] for x in segs), "coverage": (last.get("report") or {}).get("coverage")})
 
 
 @app.post("/api/market/{code}/roster/refresh")
@@ -945,7 +950,11 @@ def api_ticker():
 
 
 @app.get("/api/news")
-def api_news(market: str = None, limit: int = 40, kind: str = None):
+def api_news(market: str = None, limit: int = 40, kind: str = None, all: int = 0):
+    """News for the panel, ranked for an equity desk (app/newsrank.py): company disclosures and regulator releases,
+    then market and business news, then other business-feed items; lifestyle, entertainment, sport and off-topic
+    search hits are left out unless all=1, and their number is returned so the panel can say what it hid."""
+    from . import newsrank
     w, a = [], []
     if market and market.upper() != "ALL":
         w.append("market=?")
@@ -954,7 +963,16 @@ def api_news(market: str = None, limit: int = 40, kind: str = None):
         w.append("kind=?")
         a.append(kind)
     wh = ("WHERE " + " AND ".join(w)) if w else ""
-    return j(db.rows(f"SELECT * FROM news_item {wh} ORDER BY COALESCE(published_at, retrieved_at) DESC LIMIT ?", a + [limit]))
+    rows = db.rows(f"SELECT * FROM news_item {wh} ORDER BY COALESCE(published_at, retrieved_at) DESC LIMIT ?", a + [max(limit * 4, 120)])
+    shown, hidden = [], []
+    for r in rows:
+        r["relevance"], r["relevance_reason"] = newsrank.classify(r["title"], r["kind"], r["feed_id"], r["issuer_id"])
+        (shown if r["relevance"] in newsrank.SHOWN or all else hidden).append(r)
+    # within each day: disclosures first, then market and business news, then the rest; days stay newest first
+    shown.sort(key=lambda r: (r.get("published_at") or r["retrieved_at"] or "")[:19], reverse=True)
+    shown.sort(key=lambda r: ((r.get("published_at") or r["retrieved_at"] or "")[:10], -newsrank.ORDER[r["relevance"]]), reverse=True)
+    return j({"items": shown[:limit], "hidden": len(hidden), "hidden_examples": [{"title": h["title"], "reason": h["relevance_reason"]} for h in hidden[:5]],
+              "rule": "Company disclosures and regulator releases first, then market, finance and business news. Lifestyle, entertainment and sport items, and search results that only match the market's name, are hidden."})
 
 
 @app.get("/api/compare")
