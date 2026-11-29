@@ -1003,9 +1003,15 @@
   function membershipHTML(ix, mem) {
     const n = mem.current.length, nominal = ix.nominal_constituents;
     const partial = mem.kind === "events" && nominal && n < nominal;
-    return `<div class="grid" style="grid-template-columns:minmax(0,1fr) 340px;gap:20px">
-      <div>${mem.kind === "events" ? `<div class="note info small" style="margin-bottom:10px"><b>${n}${nominal ? ` of ${nominal}` : ""} current constituents confirmed</b> from the official review notices listed alongside: a company counts as a current member only if the latest notice that mentions it added it to this index. ${partial ? `The remaining ${nominal - n} members joined before ${fmt.date(mem.first)} and have not changed since, so they do not appear in these notices; they are <b>not</b> guessed from the exchange directory.` : ""}</div>
-        ${nominal ? `<div class="coverage-bar" title="${n} of ${nominal}"><span style="width:${Math.min(100, n / nominal * 100)}%"></span></div><div class="small muted" style="margin:4px 0 12px">Membership coverage: ${n} / ${nominal} (${Math.round(n / nominal * 100)}%) · ${ix.weighting ? esc(ix.weighting) : ""} ${/Equal/i.test(ix.weighting || "") ? "- each member's target weight at rebalance is 1/" + nominal + "." : "Weights are not published in the notices."}</div>` : ""}` :
+    return `<div class="memgrid">
+      <div>${mem.kind === "events" ? `<section class="memcov" aria-label="Membership coverage">
+          <div class="memcov-head"><b>${n}${nominal ? ` of ${nominal}` : ""} constituents confirmed</b>${nominal ? `<span class="small muted">${Math.round(n / nominal * 100)}% · from official review notices</span>` : ""}</div>
+          ${nominal ? `<div class="coverage-bar" role="progressbar" aria-label="Constituents confirmed" aria-valuemin="0" aria-valuemax="${nominal}" aria-valuenow="${n}" aria-valuetext="${n} of ${nominal}"><span style="width:${Math.min(100, n / nominal * 100)}%"></span></div>` : ""}
+          <p class="small">${partial ? `Only members named in the dated notices are listed; the other ${nominal - n} are not guessed.` : "Every current member is named in the dated notices."} ${ix.weighting ? esc(ix.weighting.replace(/\.\s*$/, "")) + (/Equal/i.test(ix.weighting) ? ` - each member's target weight at rebalance is 1/${nominal}.` : ". Weights are not published in the notices.") : ""}</p>
+          <details class="memcov-more"><summary>About this coverage</summary><div class="small">
+            <p>Membership comes from the official review notices listed alongside: a company counts as a current member only if the latest notice that mentions it added it to this index.</p>
+            ${partial ? `<p>The remaining ${nominal - n} members joined before ${fmt.date(mem.first)} and have not changed since, so they do not appear in these notices. They are <b>not</b> guessed from the exchange directory.</p>` : ""}
+            ${nominal ? `<p>Membership coverage: ${n} / ${nominal} (${Math.round(n / nominal * 100)}%).</p>` : ""}</div></details></section>` :
         `<div class="note small" style="margin-bottom:10px"><b>Secondary source.</b> ${n} constituents from a dated table (${esc(mem.documents[0].label)}), matched to listings by SEC CIK. Weights are not published there.</div>`}
         <input id="memq" type="search" placeholder="Search constituents" style="width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--card);font:inherit;margin-bottom:8px">
         <div class="card" style="max-height:640px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th>${mem.kind === "events" ? "Member since (notice)" : "As of"}</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm">Financials</th></tr></thead>
