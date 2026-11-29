@@ -171,6 +171,16 @@ def main():
         from . import rosters
         rosters.start_background()         # weekly company-list reconciliation, separate from prices and extraction
         threading.Thread(target=_uae_roster, daemon=True).start()
+    def _warm_coverage():
+        # the financial-coverage counts take ~0.5 s for the US dataset: compute them once in the background so the first
+        # visit to a market page does not wait for them (they are cached until new figures or filings arrive)
+        from . import server as _srv
+        for mk in ("EG", "SA", "AE", "US"):
+            try:
+                _srv.coverage_counts(mk)
+            except Exception:
+                pass
+    threading.Timer(3, _warm_coverage).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     print(f"Equity Research Platform running at {url}  (close this window to stop)")

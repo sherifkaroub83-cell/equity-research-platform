@@ -114,7 +114,31 @@ COVERAGE_SQL = {
 }
 
 
+COVERAGE_TTL = 300
+_cov_cache = {}
+
+
+def coverage_signature():
+    """Cheap markers that move when financial figures, filings or listings are added (rowid maxima use the b-tree end)."""
+    return (db.scalar("SELECT MAX(rowid) FROM fin_fact"), db.scalar("SELECT MAX(rowid) FROM filing"), db.scalar("SELECT MAX(id) FROM listing"))
+
+
 def coverage_counts(market):
+    """Financial-coverage counts per market. On the US dataset the five counts take ~0.5 s, so they are cached until
+    new figures, filings or listings arrive (or 5 minutes pass, which picks up review-status changes)."""
+    import time as _t
+    sig = coverage_signature()
+    hit = _cov_cache.get(market)
+    if hit and hit[0] == sig and _t.time() - hit[1] < COVERAGE_TTL:
+        return hit[2]
+    if hit and _t.time() - hit[1] < 60:
+        return hit[2]                 # during an extraction new figures arrive constantly: recount at most once a minute
+    out = _coverage_counts(market)
+    _cov_cache[market] = (sig, _t.time(), out)
+    return out
+
+
+def _coverage_counts(market):
     return {k: db.scalar(f"SELECT COUNT(*) FROM issuer i WHERE i.market=? AND {v} AND EXISTS (SELECT 1 FROM listing l WHERE l.issuer_id=i.id AND l.is_primary=1)", (market,)) for k, v in COVERAGE_SQL.items()}
 
 
@@ -182,13 +206,34 @@ DIR_SORTS = {
     "price_desc": "(ql.price IS NULL), ql.price DESC, i.name, i.id",
     "default": "(facts>0) DESC, (ql.price IS NOT NULL) DESC, i.name, i.id",
 }
+# ranking expressions for the first phase of directory(): 'has figures' is an index lookup, not a count of every row;
+# 'stale' is spelled out because phase 1 does not select the column
+STALE_EXPR = "(CASE WHEN ql.trade_date IS NULL THEN 0 WHEN ql.trade_date < {cut} THEN 1 ELSE 0 END)"
+DIR_ORDER = {"default": "EXISTS (SELECT 1 FROM fin_fact f WHERE f.issuer_id=i.id) DESC, (ql.price IS NOT NULL) DESC, i.name, i.id"}
 
 
 def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=None, sort=None, segment=None):
+    """One page of the directory: filters, search and sort apply to the whole set before pagination.
+    Two phases: (1) rank the matching issuers with cheap columns only and take the requested page; (2) read the
+    per-company figures (fact and filing counts, latest period) for that page alone. Ranking used to compute the fact
+    count of every issuer to order by it (US: 5,550 issuers, ~180 ms per page)."""
     w, args = dir_where(market, q, exchange, coverage, segment)
-    total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
-    order = DIR_SORTS.get(sort or "default", DIR_SORTS["default"])
-    rows = db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.segment, l.status listing_status, l.status_note,
+    sort = sort if sort in DIR_SORTS else "default"
+    order = DIR_ORDER.get(sort, DIR_SORTS[sort]).replace("stale", STALE_EXPR.format(cut=stale_case()))
+    rank = f"""SELECT i.id, l.id lid
+               FROM issuer i JOIN listing l ON l.issuer_id=i.id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
+               WHERE {w} GROUP BY i.id ORDER BY {order}"""
+    if q:
+        # a search is the expensive predicate: evaluate it once, count and page from the same ranked list
+        ranked = db.rows(rank, args)
+        total, page = len(ranked), ranked[offset:offset + limit]
+    else:
+        total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", args)
+        page = db.rows(rank + " LIMIT ? OFFSET ?", args + [limit, offset])
+    if not page:
+        return {"total": total, "rows": [], "sort": sort}
+    lids = [x["lid"] for x in page]
+    det = {r["listing_id"]: r for r in db.rows(f"""SELECT i.id, i.name, i.legal_name, i.name_ar, i.sector, i.kind, i.market, l.id listing_id, l.ticker, l.isin, l.exchange_code, l.segment, l.status listing_status, l.status_note,
                        COALESCE(ql.currency, l.currency) currency,
                        (SELECT COUNT(*) FROM fin_fact f WHERE f.issuer_id=i.id) facts,
                        (SELECT COUNT(*) FROM filing fl WHERE fl.issuer_id=i.id) filings,
@@ -196,11 +241,12 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
                        ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred, ql.quote_type, ql.provider, ql.retrieved_at,
                        CASE WHEN ql.trade_date IS NULL THEN 0 WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale,
                        (i.logo IS NOT NULL) has_logo
-                       FROM issuer i JOIN listing l ON l.issuer_id=i.id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
-                       WHERE {w} GROUP BY i.id ORDER BY {order} LIMIT ? OFFSET ?""", args + [limit, offset])
+                       FROM listing l JOIN issuer i ON i.id=l.issuer_id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
+                       WHERE l.id IN ({",".join("?" * len(lids))})""", lids)}
+    rows = [det[x] for x in lids if x in det]
     for r in rows:
         r["qstate"] = tradingcal.quote_state(r["exchange_code"], r["trade_date"], None if r.get("obs_inferred") else r.get("obs_time"), r.get("quote_type")) if r.get("price") is not None else None
-    return {"total": total, "rows": rows, "sort": sort if sort in DIR_SORTS else "default"}
+    return {"total": total, "rows": rows, "sort": sort}
 
 
 # ---------------------------------------------------------------- API
@@ -223,12 +269,17 @@ def api_market(code: str):
     code = m["code"]
     ex = exchanges(code)
     idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
-    run = db.row("SELECT * FROM extraction_run WHERE scope=? ORDER BY started_at DESC LIMIT 1", (f"market:{code}",))
-    recent = db.rows("""SELECT i.id, i.name, MAX(f.first_seen) at, COUNT(*) n FROM fin_fact f JOIN issuer i ON i.id=f.issuer_id
-                        WHERE i.market=? AND f.method LIKE '%column heading verified%' GROUP BY i.id ORDER BY at DESC LIMIT 6""", (code,))
+    run = db.row("SELECT id, started_at, finished_at, status FROM extraction_run WHERE scope=? ORDER BY started_at DESC LIMIT 1", (f"market:{code}",))
     w, a = dir_where(code)
     total = db.scalar(f"SELECT COUNT(DISTINCT i.id) FROM issuer i JOIN listing l ON l.issuer_id=i.id WHERE {w}", a)
-    return j({**m, "exchanges": ex, "indices": idx, "last_run": run, "directory_total": total, "refreshed": db.kv_get(f"market_refreshed:{code}"), "coverage": coverage_counts(code), "recent_discoveries": recent})
+    # financial-coverage counts come from /coverage (cached, loaded separately) so they never hold up the page
+    return j({**m, "exchanges": ex, "indices": idx, "last_run": run, "directory_total": total, "refreshed": db.kv_get(f"market_refreshed:{code}")})
+
+
+@app.get("/api/market/{code}/coverage")
+def api_market_coverage(code: str):
+    code = _market(code)
+    return j(coverage_counts(code))
 
 
 # ---------------------------------------------------------------- gold, FX, IPOs (stored observations; refreshed in the background)
@@ -314,6 +365,9 @@ async def api_price_settings(request: Request):
 def api_market_quotes(code: str, since: str = None):
     """Quotes updated since a time, for in-place updates of visible tables and cards (no page reload)."""
     code = _market(code)
+    if not since:
+        idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
+        return j({"now": db.now_iso(), "quotes": [], "indices": idx})
     rows = db.rows(f"""SELECT l.id listing_id, l.issuer_id, ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred,
                        ql.quote_type, ql.provider, ql.retrieved_at, ql.checked_at, ql.currency, l.exchange_code, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale
                        FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE substr(l.exchange_code,1,2)=? AND (ql.retrieved_at > ? OR ql.checked_at > ?)""", (code, since or "0000", since or "0000"))
@@ -356,6 +410,15 @@ def api_roster(code: str):
     segs = db.rows(f"""SELECT COALESCE(l.segment,'Unclassified') segment, COUNT(DISTINCT i.id) n FROM issuer i JOIN listing l ON l.issuer_id=i.id
                         WHERE {dir_where(code)[0]} GROUP BY 1 ORDER BY 2 DESC""", dir_where(code)[1])
     last = st.get("last") or {}
+    for k in ("last",):
+        rep = (st.get(k) or {}).get("report")
+        if isinstance(rep, dict):
+            # lists can run to thousands of rows (US: ~390 KB); the panel shows their sizes, the drawer reads the full report
+            st[k]["report"] = {kk: ({"n": len(v)} if isinstance(v, list) and kk not in ("sources", "notes") else
+                                    {ex: {"n": len(x)} for ex, x in v.items()} if kk == "missing" and isinstance(v, dict) else v)
+                               for kk, v in rep.items() if kk != "sme" or True}
+            if isinstance(rep.get("sme"), dict):
+                st[k]["report"]["sme"] = {kk: (len(v) if isinstance(v, list) else v) for kk, v in rep["sme"].items()}
     return j({**st, "counts": rosters.counts(code), "count_defs": rosters.COUNT_DEFS, "universe": UNIVERSE[code], "not_companies": NOT_COMPANIES,
               "segments": segs, "total": sum(x["n"] for x in segs), "coverage": (last.get("report") or {}).get("coverage")})
 

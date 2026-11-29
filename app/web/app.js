@@ -6,6 +6,7 @@
   const view = $("#view");
   const TZ = { EG: "Africa/Cairo", SA: "Asia/Riyadh", AE: "Asia/Dubai", US: "America/New_York" };
   const MKT = { EG: "Egypt", SA: "Saudi Arabia", AE: "UAE", US: "USA" };
+  const N = (x) => Array.isArray(x) ? x.length : x && typeof x === "object" ? (x.n || 0) : (x || 0);   // list or {n} summary
   const api = async (p, opt) => { const r = await fetch("/api" + p, opt); if (!r.ok) throw new Error(`${r.status} ${p}`); return r.json(); };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const hasAr = (s) => /[؀-ۿ]/.test(s || "");
@@ -235,7 +236,7 @@
 
   async function marketCoverage(code) {
     const el = $("#mcov"); if (!el) return;
-    try { const m = await api("/market/" + code); el.innerHTML = coverageLine(m.coverage); } catch { }
+    try { el.innerHTML = coverageLine(await api(`/market/${code}/coverage`)); } catch { }
   }
   const coverageLine = (cv) => `Financial statements: <b class="num">${cv.verified}</b> checked · <b class="num">${cv.partial}</b> partial · <b class="num">${cv.incomplete}</b> with a newer filing pending · <b class="num">${cv.filings + cv.listing}</b> without extracted figures`;
 
@@ -691,7 +692,7 @@
           <div class="tiny muted" title="${esc(defs.listings || "")}">${(v.listings || 0).toLocaleString()} listings${extra(v) ? ` (${esc(extra(v))})` : ""}</div>
           ${nonCo(v) ? `<div class="tiny muted" title="${esc(defs.instruments || "")}">Not companies, on the exchange's lists: ${esc(nonCo(v))}</div>` : ""}</div>`).join("")}</div>
         ${cov && cov.segments && cov.segments.length ? `<div class="rp-cov">${cov.segments.map(x => `<span class="tag ${x.complete ? "ok" : "warn"}">${x.complete ? "complete" : "partial"}</span><span><b>${esc(x.segment)}</b> <span class="muted">${esc(x.basis)}</span></span>`).join("")}</div>` : ""}
-        ${rep ? `<div class="small" style="margin-top:6px">Last check: <b>${rep.added.length}</b> added · <b>${rep.updated.length}</b> updated · <b>${rep.status_changes.length}</b> confirmed status changes · <b>${rep.unmatched.length}</b> unresolved · <b>${Object.values(rep.missing || {}).reduce((a, x) => a + x.length, 0)}</b> not confirmed by any source${rep.primaries_fixed ? ` · ${rep.primaries_fixed} companies made visible` : ""}${(rep.share_classes_attached || []).length ? ` · ${rep.share_classes_attached.length} share lines attached to their company` : ""}</div>` : ""}
+        ${rep ? `<div class="small" style="margin-top:6px">Last check: <b>${N(rep.added)}</b> added · <b>${N(rep.updated)}</b> updated · <b>${N(rep.status_changes)}</b> confirmed status changes · <b>${N(rep.unmatched)}</b> unresolved · <b>${Object.values(rep.missing || {}).reduce((a, x) => a + N(x), 0)}</b> not confirmed by any source${rep.primaries_fixed ? ` · ${rep.primaries_fixed} companies made visible` : ""}${N(rep.share_classes_attached) ? ` · ${N(rep.share_classes_attached)} share lines attached to their company` : ""}</div>` : ""}
         ${incomplete.length ? `<div class="tiny" style="margin-top:4px;color:var(--warn)">${incomplete.map(esc).join(" · ")}</div>` : ""}
         ${Object.keys(defs).length ? `<details class="rp-defs"><summary class="muted">How these counts are defined</summary><dl>${Object.entries(defs).map(([k, v]) => `<dt>${esc(k.replace("_", " ").replace(/^./, c => c.toUpperCase()))}</dt><dd>${esc(v)}</dd>`).join("")}</dl></details>` : ""}
         ${segs.length > 1 ? `<div class="seg" id="rpseg" style="margin-top:8px;flex-wrap:wrap" role="group" aria-label="Segment"><button class="on" data-seg="">All segments ${(d.total || totalCo).toLocaleString()}</button>${segs.map(x => `<button data-seg="${esc(x.segment)}" ${x.segment === "Unclassified" ? 'title="No source states the segment of these companies"' : ""}>${esc(x.segment.split(" (")[0].replace("Not on the EGX main-market page", "Not on the main-market page"))} ${x.n.toLocaleString()}</button>`).join("")}</div>` : ""}`;
@@ -727,53 +728,126 @@
   }
 
   // ------------------------------------------------------------------ market page
+  // The page shell (with skeletons sized like the real sections) is drawn at once; every section then loads on its own:
+  // header + indices + exchanges (/market), directory (/directory), coverage chips (/coverage, cached server-side),
+  // company list, price bar, gold / FX / IPO cards and news. A slow or failed section never holds up another one.
+  // The last loaded view of each market is kept in memory, so returning to a market paints immediately and refreshes
+  // in the background. Requests carry a sequence number so a late answer never overwrites a newer selection.
+  const mcache = {};
+  let viewTok = 0;
+  const apiT = async (p, ms = 20000) => {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+    try { const r = await fetch("/api" + p, { signal: ac.signal }); if (!r.ok) throw new Error(`${r.status} ${p}`); return await r.json(); }
+    catch (e) { throw new Error(e.name === "AbortError" ? `timed out after ${Math.round(ms / 1000)} s` : e.message); }
+    finally { clearTimeout(t); }
+  };
+  const SK = (w, h, extra) => `<span class="sk" style="width:${w};height:${h}px${extra ? ";" + extra : ""}"></span>`;
+  const skIndex = () => `<div class="ix ix-sk" aria-hidden="true">${SK("38%", 11)}${SK("62%", 30, "margin-top:12px")}${SK("44%", 12, "margin-top:8px")}${SK("100%", 46, "margin-top:auto")}${SK("56%", 10, "margin-top:8px")}</div>`;
+  const skRows = (n) => Array.from({ length: n }, (_, i) => `<tr class="skrow" aria-hidden="true"><td>${SK(170 + (i * 37) % 120 + "px", 14)}${SK(90 + (i * 23) % 60 + "px", 10, "margin-top:6px")}</td>
+      <td>${SK("44px", 13)}${SK("30px", 9, "margin-top:5px")}</td><td class="hide-sm">${SK(90 + (i * 29) % 70 + "px", 12)}</td>
+      <td class="n">${SK("56px", 14, "margin-left:auto")}${SK("74px", 9, "margin:5px 0 0 auto")}</td><td class="n">${SK("54px", 14, "margin-left:auto")}${SK("36px", 9, "margin:5px 0 0 auto")}</td>
+      <td class="n hide-sm">${SK("128px", 18, "margin-left:auto;border-radius:9px")}</td></tr>`).join("");
+  const skNews = (n) => `<ul aria-hidden="true">${Array.from({ length: n }, (_, i) => `<li>${SK("94%", 15)}${SK(55 + (i * 13) % 35 + "%", 15, "margin-top:5px")}${SK("48%", 10, "margin-top:8px")}</li>`).join("")}</ul>`;
+  const skSnap = () => `<div aria-hidden="true">${SK("36%", 15)}${SK("58%", 34, "margin-top:16px")}${SK("42%", 12, "margin-top:10px")}${SK("100%", 12, "margin-top:auto")}${SK("88%", 12, "margin-top:8px")}${SK("70%", 12, "margin-top:8px")}</div>`;
+  const skChips = (n) => `<div class="seg sk-seg" aria-hidden="true">${Array.from({ length: n }, (_, i) => SK(70 + (i * 23) % 60 + "px", 16, "margin:7px 10px")).join("")}</div>`;
+  const failNote = (what, msg, id) => `<div class="loadfail" role="alert"><span>${esc(what)}: ${esc(msg)}</span> <button class="btn sm" data-retry="${id}">Retry</button></div>`;
+  const staleNote = (what, at, msg, id) => `<span class="stalenote" role="status" title="${esc(msg)}">Couldn't refresh ${esc(what)} - showing data loaded ${esc(fmt.ago(at))} <button class="linkbtn" data-retry="${id}">Retry</button></span>`;
+
   async function viewMarket(code, params) {
     params = params || {};
-    const m = await api("/market/" + code);
-    let mst = null; try { mst = (await api(`/market/${code}/prices`)).status; } catch { }
-    const featured = m.indices.filter(i => i.featured), minor = m.indices.filter(i => !i.featured);
-    const total = m.directory_total ?? m.exchanges.reduce((a, e) => a + e.listings, 0);
+    const tok = ++viewTok, alive = () => tok === viewTok && document.body.contains(root);
+    const C = mcache[code] || (mcache[code] = {});
     const saved = JSON.parse(sessionStorage.getItem("dir." + code) || "{}");
     const st = { q: "", ex: params.ex || saved.ex || "", cov: params.cov || "", sort: params.sort || saved.sort || "default" };
-    view.innerHTML = `<section class="mhead">
-        <div><h1 class="mtitle">${esc(m.name)}</h1>
-          <div class="msub">${m.exchanges.map(e => `<span><b>${esc(e.short)}</b> ${esc(e.name)}</span>`).join("")}<span>${total.toLocaleString()} companies · prices in ${esc(m.currency)}</span></div></div>
-        <div class="mhead-r"><div class="mclock" id="mclock">${clockHTML(mst)}</div>
-          <div class="mhead-actions"><button class="btn" id="mjob" title="Extract financial statements, filings, profiles and leadership for many companies, unattended">Extract Financials…</button>
-            <button class="btn ghost" id="mrefresh" title="Index membership changes and news feeds for this market">Update membership &amp; news</button></div>
-          <div class="tiny muted">${m.last_run ? `Membership &amp; news ${fmt.ago(m.last_run.started_at)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Membership &amp; news not checked yet"}</div></div></section>
-      <section class="pricebar" id="pricebar" aria-label="Price service"></section>
-      <section aria-label="Principal indices"><div class="iband" id="iband">${featured.map(ixCard).join("")}</div>
-        ${minor.length ? `<div class="ixminor">${minor.map(ixMinor).join("")}</div>` : ""}
+    let m = C.m || null, total = m ? m.directory_total : null;
+    const nIdx = m ? Math.max(1, m.indices.filter(i => i.featured).length) : 4;
+    view.innerHTML = `<div id="mroot"><section class="mhead" id="mhead" aria-busy="${m ? "false" : "true"}"></section>
+      <section class="pricebar" id="pricebar" aria-label="Price service">${SK("120px", 14)}${SK("min(560px,100%)", 12)}${SK("140px", 30, "border-radius:6px")}</section>
+      <section aria-label="Principal indices"><div class="iband" id="iband" aria-busy="${m ? "false" : "true"}">${Array.from({ length: nIdx }, skIndex).join("")}</div>
+        <div id="ixminorw"></div>
         <div class="ixnote">Daily change compares the latest level with the previous session's close; the sparkline shows one month of daily closes. Select an index for its history and constituents.</div></section>
-      <div class="snap" aria-label="Gold, currency and IPOs"><div class="card snapcard" id="snapgold"><div class="skel" style="width:60%"></div></div><div class="card snapcard" id="snapfx"><div class="skel" style="width:60%"></div></div><div class="card snapcard" id="snapipo"><div class="skel" style="width:60%"></div></div></div>
-      ${exchangesSection(m)}
-      <div class="layout2 section" id="dirsec"><div class="dir"><div class="sh"><h2>Company directory</h2><span class="small muted" id="dircount"></span></div>
-        ${m.coverage ? `<div class="small muted" id="mcov" style="margin:-4px 0 10px">${coverageLine(m.coverage)}</div>` : ""}
-        <div id="rosterpanel" class="rosterpanel" aria-label="Company list coverage"></div>
+      <div class="snap" aria-label="Gold, currency and IPOs"><div class="card snapcard" id="snapgold" aria-busy="true">${skSnap()}</div><div class="card snapcard" id="snapfx" aria-busy="true">${skSnap()}</div><div class="card snapcard" id="snapipo" aria-busy="true"><div style="padding:16px 18px;display:flex;flex-direction:column;flex:1">${skSnap()}</div></div></div>
+      <div id="exsecw" style="${C.exH ? `min-height:${C.exH}px` : ""}">${C.exHTML || ""}</div>
+      <div class="layout2 section" id="dirsec"><div class="dir"><div class="sh"><h2>Company directory</h2><span class="small muted" id="dircount" aria-live="polite">${SK("150px", 12, "display:inline-block;vertical-align:middle")}</span><span class="updating" id="dirupd" hidden>Updating…</span></div>
+        <div class="small muted" id="mcov" style="margin:-4px 0 10px;min-height:18px">${C.cov ? coverageLine(C.cov) : SK("62%", 12)}</div>
+        <div id="rosterpanel" class="rosterpanel" aria-label="Company list coverage" aria-busy="true" style="min-height:${C.rpH || 96}px">${SK("30%", 14)}${SK("80%", 11, "margin-top:10px")}${SK("64%", 11, "margin-top:6px")}</div>
         <div class="dir-tools"><input id="dirq" type="search" placeholder="Filter by name, ticker or ISIN (English or Arabic)" aria-label="Filter the directory">
           <div class="chips" role="group" aria-label="Movers"><button class="chip" data-sortchip="change_desc" aria-pressed="false"><span class="up" aria-hidden="true">▲</span> Top gainers</button><button class="chip" data-sortchip="change_asc" aria-pressed="false"><span class="down" aria-hidden="true">▼</span> Top losers</button></div>
-          ${m.exchanges.length > 1 ? `<div class="seg" id="direx" role="group" aria-label="Exchange"><button data-ex="">All</button>${m.exchanges.map(e => `<button data-ex="${e.code}">${esc(e.short)}</button>`).join("")}</div>` : ""}</div>
-        ${m.coverage ? `<div class="seg" id="dircov" style="margin-bottom:10px;flex-wrap:wrap" role="group" aria-label="Financial coverage"><button data-cov="">All</button><button data-cov="verified" title="At least one complete statement extracted and checked">Statements checked ${m.coverage.verified}</button><button data-cov="partial">Partial figures ${m.coverage.partial}</button><button data-cov="incomplete">Newer filing pending ${m.coverage.incomplete}</button><button data-cov="filings">Filings, nothing extracted ${m.coverage.filings}</button><button data-cov="listing">Listing only ${m.coverage.listing}</button></div>` : ""}
+          <div id="direxw"></div></div>
+        <div id="dircovw" style="margin-bottom:10px">${C.cov ? "" : skChips(6)}</div>
+        <div id="dirfail"></div>
         <div class="card" style="max-height:760px;overflow:auto;position:relative" id="dirbox"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th>
           <th class="n sortable" id="thchg" aria-sort="none"><div class="thwrap"><button class="sortbtn" id="chgsort" title="Sort by daily change">Change <span class="ind" aria-hidden="true"></span></button><button class="info" id="chginfo" aria-expanded="false" aria-controls="chgpop" aria-label="How change is calculated">i</button></div></th>
-          <th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody"></tbody></table>
+          <th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody" aria-busy="true">${skRows(12)}</tbody></table>
           <div class="pop" id="chgpop" role="dialog" aria-label="How change is calculated" hidden>
             <b>Change compares the latest available price with the previous trading session's close.</b>
             <div class="formula">Change % = (Latest price − Previous close) ÷ Previous close × 100</div>
             For example, a latest price of 110 against a previous close of 100 is <b>+10%</b>.
             <p>Delayed quotes (about 15 minutes) compare today's latest trade with the last session's close; end-of-day quotes compare that session's close with the session before it. The session date is shown under the price.</p>
             <p>The previous close is the provider's own, on the same basis as the price, so share splits do not create false moves. With no meaningful previous close (missing or zero) the change is shown as unavailable. Quotes from an older session are listed after today's movers and never lead them. Movement since the last refresh is a different figure and is never shown as change.</p></div></div>
-        <div class="row between small muted" style="margin-top:8px"><span>${m.exchanges.map(e => `${esc(e.short)} main list: ${esc(e.roster_source || "not retrieved")}${e.roster_at ? ` · company list last checked ${fmt.when(e.roster_at)}` : ""}`).join(" · ")}</span><span><span class="reordered" id="reord"></span> <button class="btn sm ghost" id="dirmore" hidden>Show more</button></span></div></div>
-        <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:10px"><h2>News &amp; announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews"></div></div></div>`;
-    $("#mjob").onclick = () => openMarketJob(code, m, { q: st.q, ex: st.ex, cov: st.cov });
-    $("#mrefresh").onclick = async () => { const r = await api(`/market/${code}/refresh`, { method: "POST" }); runView.show(r.run_id); activity.poll(); };
-    $$("[data-run]").forEach(a => a.onclick = (e) => { e.preventDefault(); runView.show(a.dataset.run); });
-    page.every(async () => { try { $("#mclock").innerHTML = clockHTML((await api(`/market/${code}/prices`)).status); } catch { } }, 30000);
+        <div class="row between small muted" style="margin-top:8px"><span id="dirfoot"></span><span><span class="reordered" id="reord"></span> <button class="btn sm ghost" id="dirmore" hidden>Show more</button></span></div></div>
+        <div><div class="sh" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:8px;margin-bottom:10px"><h2>News &amp; announcements</h2><span class="small muted">${MKT[code]}</span></div><div class="news" id="mnews" aria-busy="true">${skNews(6)}</div></div></div></div>`;
+    const root = $("#mroot");
+
+    // ---- header, indices, exchanges (from /market; painted from memory first when available)
+    let mst = C.mst || null;
+    const paintHead = (err) => {
+      const h = $("#mhead");
+      if (!m) {
+        h.innerHTML = `<div><h1 class="mtitle">${esc(MKT[code] || code)}</h1><div class="msub">${err ? "" : SK("360px", 14)}</div>${err ? failNote("Market data could not be loaded", err, "meta") : ""}</div>
+          <div class="mhead-r"><div class="mclock" id="mclock">${clockHTML(mst)}</div><div class="mhead-actions">${SK("150px", 34, "border-radius:6px")}${SK("190px", 34, "border-radius:6px")}</div></div>`;
+        if (err) { $("#iband").innerHTML = `<div class="ix ix-sk" style="grid-column:1/-1;min-height:0;color:#E9EDF5">Index levels could not be loaded.</div>`; $("#iband").setAttribute("aria-busy", "false"); }
+        return;
+      }
+      h.setAttribute("aria-busy", "false");
+      h.innerHTML = `<div><h1 class="mtitle">${esc(m.name)}</h1>
+          <div class="msub">${m.exchanges.map(e => `<span><b>${esc(e.short)}</b> ${esc(e.name)}</span>`).join("")}<span>${total.toLocaleString()} companies · prices in ${esc(m.currency)}</span></div>
+          ${err ? staleNote("market data", C.mAt, err, "meta") : ""}</div>
+        <div class="mhead-r"><div class="mclock" id="mclock">${clockHTML(mst)}</div>
+          <div class="mhead-actions"><button class="btn" id="mjob" title="Extract financial statements, filings, profiles and leadership for many companies, unattended">Extract Financials…</button>
+            <button class="btn ghost" id="mrefresh" title="Index membership changes and news feeds for this market">Update membership &amp; news</button></div>
+          <div class="tiny muted">${m.last_run ? `Membership &amp; news ${fmt.ago(m.last_run.started_at)} · <a href="#" data-run="${m.last_run.id}">details</a>` : "Membership &amp; news not checked yet"}</div></div>`;
+      $("#mjob").onclick = () => openMarketJob(code, m, { q: st.q, ex: st.ex, cov: st.cov });
+      $("#mrefresh").onclick = async () => { const r = await api(`/market/${code}/refresh`, { method: "POST" }); runView.show(r.run_id); activity.poll(); };
+      $$("[data-run]", h).forEach(a => a.onclick = (e) => { e.preventDefault(); runView.show(a.dataset.run); });
+      if (!document.querySelector("#iband .ix:focus")) {
+        const featured = m.indices.filter(i => i.featured), minor = m.indices.filter(i => !i.featured);
+        $("#iband").innerHTML = featured.map(ixCard).join(""); $("#iband").setAttribute("aria-busy", "false");
+        $("#ixminorw").innerHTML = minor.length ? `<div class="ixminor">${minor.map(ixMinor).join("")}</div>` : "";
+      }
+      const exw = $("#exsecw"); exw.innerHTML = exchangesSection(m); exw.style.minHeight = ""; C.exHTML = exw.innerHTML; C.exH = exw.offsetHeight;
+      $$("#exsec [data-exf]").forEach(b => b.onclick = () => { setEx(b.dataset.exf); $("#dirsec").scrollIntoView({ behavior: "smooth", block: "start" }); });
+      $("#direxw").innerHTML = m.exchanges.length > 1 ? `<div class="seg" id="direx" role="group" aria-label="Exchange"><button data-ex="">All</button>${m.exchanges.map(e => `<button data-ex="${e.code}">${esc(e.short)}</button>`).join("")}</div>` : "";
+      $$("#direx button").forEach(b => b.onclick = () => setEx(b.dataset.ex));
+      $("#dirfoot").textContent = m.exchanges.map(e => `${e.short} main list: ${e.roster_source || "not retrieved"}${e.roster_at ? ` · company list last checked ${fmt.when(e.roster_at)}` : ""}`).join(" · ");
+      paintSort(); paintCount();
+    };
+    const loadMeta = async () => {
+      try {
+        const nm = await apiT("/market/" + code);
+        if (!alive()) return;
+        m = C.m = nm; C.mAt = new Date().toISOString(); total = m.directory_total; paintHead();
+      } catch (e) { if (alive()) paintHead(e.message); }
+    };
+    const loadClock = async () => { try { const p = await apiT(`/market/${code}/prices`, 10000); mst = C.mst = p.status; if (alive() && $("#mclock")) $("#mclock").innerHTML = clockHTML(mst); } catch { } };
+
+    // ---- coverage chips (cached on the server; separate so they never hold up the page)
+    const paintCov = () => {
+      const cv = C.cov; if (!cv || !alive()) return;
+      $("#mcov").innerHTML = coverageLine(cv);
+      $("#dircovw").innerHTML = `<div class="seg" id="dircov" style="flex-wrap:wrap" role="group" aria-label="Financial coverage"><button data-cov="">All</button><button data-cov="verified" title="At least one complete statement extracted and checked">Statements checked ${cv.verified}</button><button data-cov="partial">Partial figures ${cv.partial}</button><button data-cov="incomplete">Newer filing pending ${cv.incomplete}</button><button data-cov="filings">Filings, nothing extracted ${cv.filings}</button><button data-cov="listing">Listing only ${cv.listing}</button></div>`;
+      $$("#dircov button").forEach(b => b.onclick = () => { st.cov = b.dataset.cov; load(true); });
+      paintSort();
+    };
+    const loadCov = async () => {
+      try { C.cov = await apiT(`/market/${code}/coverage`, 30000); paintCov(); }
+      catch (e) { if (alive() && !C.cov) { $("#dircovw").innerHTML = ""; $("#mcov").textContent = "Financial coverage counts could not be loaded."; } }
+    };
 
     // ---- directory: server-side sort over the whole filtered set, then pagination
-    let off = 0, seenOld = false, seenNone = false, since = null, needResort = false;
+    let off = 0, seenOld = false, seenNone = false, since = null, needResort = false, dirSeq = 0, lastTotal = null, hasRows = false;
     const persist = () => sessionStorage.setItem("dir." + code, JSON.stringify({ ex: st.ex, sort: st.sort }));
+    const dirKey = () => JSON.stringify([st.q, st.ex, st.cov, st.seg || "", st.sort]);
     const quoteCells = (c) => {
       const px = c.price != null ? `<span class="v">${fmt.n(c.price, decimalsFor(c.price))}</span><span class="s">${esc(c.currency || "")} · ${c.trade_date ? shortDate(c.trade_date) : ""}${c.qstate && c.qstate.state === "delayed" ? " · " + new Date(c.obs_time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ[code] }) : c.qstate && c.qstate.state === "previous_close" ? " · prev. close" : c.stale ? " · older session" : ""}</span>` : `<span class="na" title="No price stored: ${c.ticker ? "no provider answered for this ticker yet" : "no ticker resolved yet"}">no price</span>`;
       const ch = c.change_pct != null ? `<span class="p ${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct)}</span><span class="a">${fmt.chg(c.change, decimalsFor(c.price || 1))}</span>`
@@ -788,7 +862,7 @@
         <td class="n hide-sm">${c.facts ? `<span class="tag teal" title="latest period ${esc(c.fin_latest || "")}">${c.facts} figures · to ${esc((c.fin_latest || "").slice(0, 7))}</span>` : c.filings ? `<span class="tag warn">${c.filings} filings located</span>` : '<span class="na">Financials not yet extracted</span>'}</td></tr>`; };
     const divider = (c) => `<tr class="olddiv"><td colspan="6">${c.change_pct == null ? "No change available: no price yet, or no meaningful previous close" : "Older sessions: not ranked with the latest session's movers"}</td></tr>`;
     const paintSort = () => {
-      const th = $("#thchg"), s = st.sort;
+      const th = $("#thchg"), s = st.sort; if (!th) return;
       th.setAttribute("aria-sort", s === "change_desc" ? "descending" : s === "change_asc" ? "ascending" : "none");
       $(".ind", th).textContent = s === "change_desc" ? "▼" : s === "change_asc" ? "▲" : "↕";
       $$("[data-sortchip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sortchip === s)));
@@ -796,10 +870,37 @@
       $$("#dircov button").forEach(x => x.classList.toggle("on", x.dataset.cov === st.cov));
       $$("#exsec [data-exf]").forEach(x => x.classList.toggle("on", x.dataset.exf === st.ex));
     };
+    const filtered = () => !!(st.q || st.ex || st.cov || st.seg);
+    const paintCount = () => {
+      if (lastTotal == null || !$("#dircount")) return;
+      const all = total ?? (filtered() ? null : lastTotal);
+      $("#dircount").textContent = `${filtered() ? (all != null ? `Showing ${lastTotal.toLocaleString()} of ${all.toLocaleString()} companies` : `Showing ${lastTotal.toLocaleString()} companies`) : `${lastTotal.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
+    };
+    const bindRows = () => $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = "#/c/" + tr.dataset.c; });
+    const emptyRow = (html) => `<tr class="emptyrow"><td colspan="6"><div class="empty" style="padding:28px 12px">${html}</div></td></tr>`;
     const load = async (reset, keep) => {
+      const seq = ++dirSeq, key = dirKey();
+      if (reset) {
+        if (!hasRows && C.dir && C.dir.key === key) {            // a view of this exact selection is in memory: paint it now
+          $("#dirbody").innerHTML = C.dir.html; lastTotal = C.dir.total; off = C.dir.off; hasRows = true; bindRows(); paintCount(); $("#dirmore").hidden = off >= lastTotal;
+        }
+        if (hasRows) { $("#dirupd").hidden = false; $("#dirbody").setAttribute("aria-busy", "true"); }
+        else { $("#dirbody").innerHTML = skRows(12); $("#dirbody").setAttribute("aria-busy", "true"); }
+      }
+      const limit = keep ? Math.max(80, keep) : 80, from = reset ? 0 : off;
+      let r;
+      try { r = await apiT(`/directory?market=${code}&limit=${limit}&offset=${from}&sort=${st.sort}${st.q ? "&q=" + encodeURIComponent(st.q) : ""}${st.ex ? "&exchange=" + st.ex : ""}${st.cov ? "&coverage=" + st.cov : ""}${st.seg ? "&segment=" + encodeURIComponent(st.seg) : ""}`, 25000); }
+      catch (e) {
+        if (seq !== dirSeq || !alive()) return;
+        $("#dirupd").hidden = true; $("#dirbody").setAttribute("aria-busy", "false");
+        if (hasRows && reset && C.dir && C.dir.key === key) $("#dirfail").innerHTML = staleNote("the directory", C.dir.at, e.message, "dir");
+        else if (hasRows && !reset) $("#dirfail").innerHTML = failNote("More companies could not be loaded", e.message, "more");
+        else { $("#dirbody").innerHTML = emptyRow(`The directory could not be loaded (${esc(e.message)}). <button class="btn sm" data-retry="dir">Retry</button>`); hasRows = false; $("#dircount").textContent = ""; }
+        bindRetry();
+        return;
+      }
+      if (seq !== dirSeq || !alive()) return;                     // a newer selection has been requested since
       if (reset) { off = 0; seenOld = false; seenNone = false; }
-      const limit = keep ? Math.max(80, keep) : 80;
-      const r = await api(`/directory?market=${code}&limit=${limit}&offset=${off}&sort=${st.sort}${st.q ? "&q=" + encodeURIComponent(st.q) : ""}${st.ex ? "&exchange=" + st.ex : ""}${st.cov ? "&coverage=" + st.cov : ""}${st.seg ? "&segment=" + encodeURIComponent(st.seg) : ""}`);
       let html = "";
       for (const c of r.rows) {
         if (st.sort.startsWith("change")) {
@@ -808,13 +909,26 @@
         }
         html += rowHTML(c);
       }
+      if (!r.total) html = filtered() ? emptyRow(`No companies match the current filters. <button class="btn sm" id="dirclear">Clear filters</button>`)
+        : emptyRow(`No companies are stored for this market yet. Use <b>Refresh company list</b> above to import the exchange's list.`);
       if (reset) $("#dirbody").innerHTML = html; else $("#dirbody").insertAdjacentHTML("beforeend", html);
-      const filtered = st.q || st.ex || st.cov || st.seg;
-      $("#dircount").textContent = `${filtered ? `Showing ${r.total.toLocaleString()} of ${total.toLocaleString()} companies` : `${r.total.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
-      off += r.rows.length; $("#dirmore").hidden = off >= r.total;
-      $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = "#/c/" + tr.dataset.c; });
-      paintSort();
+      $("#dirbody").setAttribute("aria-busy", "false"); $("#dirupd").hidden = true; $("#dirfail").innerHTML = "";
+      hasRows = r.total > 0; lastTotal = r.total; off = from + r.rows.length;
+      if (!filtered() && total == null) total = r.total;
+      paintCount(); $("#dirmore").hidden = off >= r.total;
+      if (reset && r.total) C.dir = { key, html: $("#dirbody").innerHTML, total: r.total, off, at: new Date().toISOString() };
+      bindRows(); paintSort();
+      if (window.performance && !performance.getEntriesByName("dir-rows").length) performance.mark("dir-rows");
+      const clr = $("#dirclear"); if (clr) clr.onclick = () => { st.q = ""; st.cov = ""; st.seg = ""; $("#dirq").value = ""; setEx(""); };
     };
+    const bindRetry = () => { };
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-retry]"); if (!b) return;
+      const w = b.dataset.retry, box = b.closest(".loadfail,.stalenote");
+      if (box) box.outerHTML = ""; else b.disabled = true;
+      if (w === "dir") { load(true); if (!m) { paintHead(); loadMeta(); } } else if (w === "more") load(false); else if (w === "meta") { paintHead(); loadMeta(); }
+      else if (w === "news") { $("#mnews").innerHTML = skNews(6); newsPanel($("#mnews"), code, 30).catch(er => { $("#mnews").innerHTML = failNote("News could not be loaded", er.message, "news"); }); }
+    });
     const setSort = (s) => { st.sort = s; persist(); load(true); };
     const setEx = (x) => { st.ex = x; persist(); bar.render(); load(true); };
     $("#chgsort").onclick = () => setSort(st.sort === "change_desc" ? "change_asc" : st.sort === "change_asc" ? "default" : "change_desc");
@@ -823,19 +937,17 @@
     const showPop = (on) => { pop.hidden = !on; ib.setAttribute("aria-expanded", String(on)); if (on) { const r = ib.getBoundingClientRect(), br = $("#dirbox").getBoundingClientRect(); pop.style.top = (r.bottom - br.top + $("#dirbox").scrollTop + 6) + "px"; pop.style.right = "8px"; } };
     ib.onclick = (e) => { e.stopPropagation(); showPop(pop.hidden); };
     ib.onkeydown = (e) => { if (e.key === "Escape") showPop(false); };
-    document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target)) showPop(false); });
+    document.addEventListener("click", (e) => { if (alive() && !pop.hidden && !pop.contains(e.target)) showPop(false); });
     let dT; $("#dirq").oninput = (e) => { clearTimeout(dT); dT = setTimeout(() => { st.q = e.target.value.trim(); load(true); }, 180); };
-    $$("#dircov button").forEach(b => b.onclick = () => { st.cov = b.dataset.cov; load(true); });
-    $$("#direx button").forEach(b => b.onclick = () => setEx(b.dataset.ex));
-    $$("#exsec [data-exf]").forEach(b => b.onclick = () => { setEx(b.dataset.exf); $("#dirsec").scrollIntoView({ behavior: "smooth", block: "start" }); });
     $("#dirmore").onclick = () => load(false);
 
     // ---- live updates: values change in place; rows re-order only when nobody is interacting with the table
     const interacting = () => $("#dirbox").matches(":hover") || $("#dirsec").contains(document.activeElement) || !pop.hidden;
     const sync = async () => {
-      let d; try { d = await api(`/market/${code}/quotes${since ? "?since=" + encodeURIComponent(since) : ""}`); } catch { return; }
+      let d; try { d = await apiT(`/market/${code}/quotes${since ? "?since=" + encodeURIComponent(since) : ""}`, 20000); } catch { return; }
+      if (!alive()) return;
       const first = !since; since = d.now;
-      if (!document.querySelector("#iband .ix:focus")) $("#iband").innerHTML = d.indices.filter(i => i.featured).map(ixCard).join("");
+      if (m && !document.querySelector("#iband .ix:focus") && d.indices.length) $("#iband").innerHTML = d.indices.filter(i => i.featured).map(ixCard).join("");
       if (first) return;
       let changed = 0;
       for (const q of d.quotes) {
@@ -846,13 +958,18 @@
       }
       if (changed && st.sort.startsWith("change")) needResort = true;
     };
-    page.every(() => { if (needResort && !interacting()) { needResort = false; load(true, off); $("#reord").textContent = "Order updated with new prices"; setTimeout(() => { const e = $("#reord"); if (e) e.textContent = ""; }, 4000); } }, 2000);
-    const bar = priceBar($("#pricebar"), code, () => st.ex, () => { sync(); marketCoverage(code); });
-    rosterPanel($("#rosterpanel"), code, (seg) => { st.seg = seg; load(true); }, () => load(true));
-    sync(); page.every(sync, 20000);
+    page.every(() => { if (alive() && needResort && !interacting()) { needResort = false; load(true, off); $("#reord").textContent = "Order updated with new prices"; setTimeout(() => { const e = $("#reord"); if (e) e.textContent = ""; }, 4000); } }, 2000);
+    page.every(loadClock, 30000);
 
-    goldCard($("#snapgold"), code); fxCard($("#snapfx"), code); ipoCard($("#snapipo"), code);
-    paintSort(); load(true); newsPanel($("#mnews"), code, 30);
+    // ---- start everything at once; each section replaces its own skeleton
+    paintHead(); paintSort();
+    load(true); loadMeta(); loadClock(); loadCov();
+    const bar = priceBar($("#pricebar"), code, () => st.ex, () => { sync(); loadCov(); });
+    rosterPanel($("#rosterpanel"), code, (seg) => { st.seg = seg; load(true); }, () => load(true)).then(() => { const rp = $("#rosterpanel"); if (rp && alive()) { rp.setAttribute("aria-busy", "false"); rp.style.minHeight = ""; C.rpH = rp.offsetHeight; } });
+    sync(); page.every(sync, 20000);
+    const done = (id) => () => { const e = $(id); if (e) e.setAttribute("aria-busy", "false"); };
+    goldCard($("#snapgold"), code).finally(done("#snapgold")); fxCard($("#snapfx"), code).finally(done("#snapfx")); ipoCard($("#snapipo"), code).finally(done("#snapipo"));
+    newsPanel($("#mnews"), code, 30).catch(e => { const n = $("#mnews"); if (n && alive()) n.innerHTML = failNote("News could not be loaded", e.message, "news"); }).finally(done("#mnews"));
     if (params.sec) setTimeout(() => { const el = document.getElementById(params.sec); if (el) el.scrollIntoView(); }, 1200);
   }
 

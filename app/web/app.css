@@ -587,3 +587,26 @@ h2{font-size:20px}
 .rp-defs dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:6px 0 0}
 .rp-defs dt{font-weight:600}
 .rp-defs dd{margin:0;color:var(--ink-2)}
+
+
+/* ---- loading skeletons (market page): same boxes as the content they stand for, never interactive */
+.sk{display:block;background:var(--paper-2);border-radius:4px;position:relative;overflow:hidden;max-width:100%}
+.sk::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.6),transparent);animation:skw 1.5s ease-in-out infinite}
+@keyframes skw{to{transform:translateX(100%)}}
+.iband .sk{background:rgba(233,237,245,.10)}
+.iband .sk::after{background:linear-gradient(90deg,transparent,rgba(233,237,245,.10),transparent)}
+.ix.ix-sk{pointer-events:none;cursor:default}
+.ix.ix-sk:hover{background:transparent}
+.skrow td{pointer-events:none}
+.skrow:hover td{background:transparent!important}
+.sk-seg{display:inline-flex;flex-wrap:wrap;pointer-events:none}
+.mhead-actions .sk{display:inline-block;margin-left:8px}
+.snapcard > div[aria-hidden=true]{display:flex;flex-direction:column;flex:1}
+.updating{margin-left:10px;font-size:12px;color:var(--muted)}
+.updating::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--teal);margin-right:6px;vertical-align:1px;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.loadfail{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px 12px;border-left:3px solid var(--loss);background:var(--bad-bg);font-size:13px;border-radius:2px}
+.stalenote{display:inline-block;margin-top:6px;font-size:12px;color:var(--warn)}
+@media (prefers-reduced-motion:reduce){.sk::after,.skel,.updating::before{animation:none}}
+
+[hidden]{display:none!important}
