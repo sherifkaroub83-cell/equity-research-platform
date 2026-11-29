@@ -781,6 +781,12 @@ def migrate(c):
                             CASE WHEN delay LIKE 'end%' THEN 'session close' ELSE 'delayed' END,provider,retrieved_at
                      FROM (SELECT q.*, ROW_NUMBER() OVER (PARTITION BY listing_id ORDER BY COALESCE(trade_date, substr(obs_time,1,10)) DESC, obs_time DESC, retrieved_at DESC) rn
                            FROM quote q WHERE accepted=1) WHERE rn=1""")
+    have = {r[1] for r in c.execute("PRAGMA table_info(quote_latest)")}
+    for k in ("checked_at", "check_result", "success_at"):
+        # checked_at: last refresh attempt for the listing; success_at: last time a provider answered (newer or not);
+        # check_result: what that attempt found. retrieved_at stays the retrieval time of the displayed observation.
+        if k not in have:
+            c.execute(f"ALTER TABLE quote_latest ADD COLUMN {k} TEXT")
     have = {r[1] for r in c.execute("PRAGMA table_info(extraction_run)")}
     if "job_id" not in have:
         c.execute("ALTER TABLE extraction_run ADD COLUMN job_id TEXT")

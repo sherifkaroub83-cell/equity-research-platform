@@ -145,3 +145,53 @@ def stale_cutoff(exchange, now=None):
     still current (delayed quotes for today may not have arrived yet); once it closes, only today's session is."""
     lc = last_completed(exchange, now)
     return lc.isoformat() if lc else None
+
+
+def prev_session(exchange, d):
+    """The trading day before d."""
+    for i in range(1, 15):
+        dd = d - timedelta(days=i)
+        if is_trading_day(exchange, dd):
+            return dd
+    return None
+
+
+def quote_state(exchange, trade_date, obs_time=None, quote_type=None, now=None):
+    """Freshness of a stored quote judged against the exchange's sessions (never by calendar age alone).
+    state: delayed | live | session_close | previous_close | stale | unavailable
+      delayed / live  - an observation from today's session while the market is open
+      session_close   - the close (or last observation) of the latest completed session while the market is not open
+      previous_close  - the market is open, but the newest observation is the previous session's
+      stale           - older than the latest completed session (or than the previous one while open)
+      unavailable     - no session date / observation time"""
+    if not trade_date:
+        return {"state": "unavailable", "label": "Timestamp unavailable", "detail": "the source gave no session date or observation time"}
+    if exchange not in EXCHANGES:
+        return {"state": "session_close", "label": f"Session {trade_date}", "detail": "no trading calendar for this exchange"}
+    z = tz(exchange)
+    now = (now or datetime.now(z)).astimezone(z)
+    st = status(exchange, now)
+    today = now.date().isoformat()
+    lc = last_completed(exchange, now)
+    lcs = lc.isoformat() if lc else ""
+    age_min = None
+    if obs_time:
+        try:
+            age_min = round((now - datetime.fromisoformat(obs_time.replace("Z", "+00:00"))).total_seconds() / 60)
+        except ValueError:
+            age_min = None
+    qt = (quote_type or "").lower()
+    if st["state"] == "open":
+        if trade_date >= today:
+            live = age_min is not None and age_min <= 2
+            return {"state": "live" if live else "delayed", "label": "Live" if live else (f"Delayed {age_min} min" if age_min is not None else "Delayed"),
+                    "detail": f"today's session, observed {age_min} min ago" if age_min is not None else "today's session"}
+        if trade_date == lcs:
+            return {"state": "previous_close", "label": "Previous close", "detail": f"the market is open, but the newest observation is the close of {trade_date}: no current-session price from this source yet"}
+        return {"state": "stale", "label": "Stale", "detail": f"from {trade_date}; the latest completed session is {lcs}"}
+    if trade_date >= lcs:
+        if "intraday" in qt and trade_date == lcs and trade_date == today:
+            return {"state": "session_close", "label": "Last delayed quote", "detail": f"last delayed quote of today's session; the official close may differ slightly"}
+        return {"state": "session_close", "label": "Session close" if "close" in qt or "end-of-day" in qt or "intraday" not in qt else "Last quote of session",
+                "detail": f"close of {trade_date}, the latest completed session (market {st['state']})"}
+    return {"state": "stale", "label": "Stale", "detail": f"from {trade_date}; the latest completed session is {lcs}"}

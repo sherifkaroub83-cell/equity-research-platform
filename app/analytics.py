@@ -173,6 +173,7 @@ def latest_quote(listing_id):
         cut = tradingcal.stale_cutoff(ex) if ex in tradingcal.EXCHANGES else None
         q["stale"] = bool(cut and q["trade_date"] and q["trade_date"] < cut)
         q["exchange_code"] = ex
+        q["state"] = tradingcal.quote_state(ex, q["trade_date"], None if q.get("obs_inferred") else q["obs_time"], q.get("quote_type"))
     return q
 
 

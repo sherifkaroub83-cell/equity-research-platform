@@ -4,6 +4,8 @@ Separate from financial extraction: own jobs (price_job), own thread, its own re
 longer fetches prices; after a company run it only asks this service to refresh that company's listings.
 
 Refresh job (one market, or one exchange of it):
+  0. EGX          - the official EGX market watch (beta.egx.com.eg BFF, one request for every stock that traded in the
+                    session; ~15 min delayed during the session, the official close after it). Matched by ISIN.
   1. index levels - Mubasher market page (EG/SA/AE, one request) and Yahoo spark for index symbols (one request)
   2. listings     - Yahoo spark, 20 symbols per request, two Yahoo hosts alternated; per-host pacing, Retry-After
                     and backoff come from app/net.py. A symbol without a usable answer is passed on, never retried
@@ -86,6 +88,10 @@ def parse_spark(resp, exchange, now=None):
     bars = sorted(seen.items())
     mt, price = m.get("regularMarketTime"), m.get("regularMarketPrice")
     mdate = (datetime.fromtimestamp(mt, timezone.utc) + off).date().isoformat() if mt else None
+    if bars and mdate and price is not None and (date.fromisoformat(bars[-1][0]) - date.fromisoformat(mdate)).days > 20 and abs(bars[-1][1] - price) < 1e-9:
+        # Yahoo's Egypt quotes stopped on 23 Jul 2024 and its daily series repeats that frozen price under new dates
+        # (ORAS.CA: 71.05 on 26 Nov 2026 while EGX shows ~790): not an observation of the session it is dated
+        return None, f"frozen series: the daily bar repeats the {mdate} quote"
     if bars and (not mdate or mdate < bars[-1][0] or price is None):
         # the headline quote lags its own daily series (Yahoo's Egypt quotes): use the latest dated daily close
         trade_date, price = bars[-1]
@@ -113,11 +119,158 @@ def parse_sa_row(row, exchange, now=None):
     if p is None:
         return None, "no price in the list"
     sess = tradingcal.last_completed(exchange, now) or date.today()
+    qtype = "end-of-day list"
+    if exchange in tradingcal.EXCHANGES:
+        z = tradingcal.tz(exchange)
+        cl = tradingcal.session(exchange, sess)
+        if cl and ((now or datetime.now(z)).astimezone(z) - cl[1]).total_seconds() < 12 * 3600:
+            # the list is 'updated daily' without a time: within 12 h of a close it may still show the session before,
+            # so it is dated conservatively (never fresher than it can be shown to be)
+            sess = tradingcal.prev_session(exchange, sess) or sess
+            qtype = "end-of-day list (session not yet confirmed)"
     prev = p / (1 + cp / 100) if cp is not None and cp > -100 else None
     chg = (p - prev) if prev else None
     return {"price": float(p), "prev_close": prev, "change": chg, "change_pct": cp if prev else None, "trade_date": sess.isoformat(),
-            "obs_time": tradingcal.session_close_utc(exchange, sess), "obs_inferred": 1, "quote_type": "end-of-day list",
+            "obs_time": tradingcal.session_close_utc(exchange, sess), "obs_inferred": 1, "quote_type": qtype,
             "currency": None, "market_cap": row.get("marketCap")}, None
+
+
+def sa_quote_obs(q, exchange):
+    """stockanalysis quote page -> observation. Its end-of-day pages give the session date only ('...T00:00:00Z'):
+    that is stored as the session's close time with obs_inferred=1, never as an observation at midnight."""
+    prev = q.get("prev_close")
+    td = q.get("trade_date") or q["obs_time"][:10]
+    date_only = q["obs_time"].endswith("T00:00:00Z") or q.get("delay") == "end-of-day"
+    obs_t = tradingcal.session_close_utc(exchange, date.fromisoformat(td)) if date_only and exchange in tradingcal.EXCHANGES else q["obs_time"]
+    return {"price": q["price"], "prev_close": prev, "change": (q["price"] - prev) if prev else None, "change_pct": ((q["price"] / prev - 1) * 100) if prev else None,
+            "trade_date": td, "obs_time": obs_t, "obs_inferred": 1 if date_only else 0,
+            "quote_type": "end-of-day (quote page)" if date_only else "delayed intraday", "currency": q.get("currency")}
+
+
+# ---------------------------------------------------------------------------------------------- EGX official market watch
+EGX_BFF = "https://beta.egx.com.eg/api/bff/egx/market-watch"
+EGX_HEADERS = {"Accept": "application/json", "x-egx-bff-request": "1", "Referer": "https://beta.egx.com.eg/en/market/market-watch"}
+EGX_CACHE_S = 60                      # one bulk request serves every refresh within a minute
+EGX_CURRENCY = {"Egyptian Pound": "EGP", "US Dollar": "USD", "Euro": "EUR"}
+_egx_cache = {}
+
+
+def egx_market_watch(search=None):
+    """The official EGX market watch (the beta site's own data service; no script challenge). Bulk: every stock that has
+    traded in the session, one request. With search: the rows matching a ticker or name (single-company refresh).
+    Returns (rows, url, fetched_at)."""
+    from urllib.parse import urlencode
+    key = search or "*"
+    hit = _egx_cache.get(key)
+    if hit and time.time() - hit[2] < EGX_CACHE_S:
+        return hit[0], hit[1], hit[3]
+    params = {"Page": 1, "PageSize": 50 if search else 600, "SortBy": "Value", "SortDescending": "true"}
+    if search:
+        params["Search"] = search
+    url = f"{EGX_BFF}?{urlencode(params)}"
+    r = net.get(url, headers=EGX_HEADERS, timeout=40, retries=1)
+    if r.status_code != 200 or not r.text.lstrip().startswith("{"):
+        raise net.FetchError(f"EGX market watch HTTP {r.status_code}" + (" (request rejected by the site's firewall)" if "Request Rejected" in r.text else ""), r.status_code, url)
+    d = r.json()
+    if not d.get("success"):
+        raise net.FetchError(f"EGX market watch: {d.get('message')}", r.status_code, url)
+    rows = (d.get("data") or {}).get("data") or []
+    fetched = now_iso()
+    _egx_cache[key] = (rows, url, time.time(), fetched)
+    return rows, url, fetched
+
+
+def parse_egx_row(row, now=None):
+    """EGX market-watch row -> observation. writeTime ('YYYYMMDDHHMM', Cairo) is the source observation time and decides
+    the session; lastTradeDate is not used (it carries the previous session date during a session). While the session
+    is open the price is the last trade (delayed ~15 min); once it has closed, the official close price."""
+    wt = row.get("writeTime")
+    if not wt or len(wt) < 12:
+        return None, "no observation time"
+    z = tradingcal.tz("EG-EGX")
+    obs_local = datetime(int(wt[:4]), int(wt[4:6]), int(wt[6:8]), int(wt[8:10]), int(wt[10:12]), tzinfo=z)
+    td = obs_local.date()
+    sess = tradingcal.session("EG-EGX", td)
+    now = (now or datetime.now(z)).astimezone(z)
+    closed = bool(sess) and now >= sess[1] and obs_local >= sess[1] - timedelta(minutes=1)
+    last, close, prev = row.get("lastPrice"), row.get("closePrice"), row.get("prevClose")
+    price = (close or last) if closed else (last or close)
+    if not price:
+        return None, "no price"
+    chg = (price - prev) if prev else None
+    return {"price": float(price), "prev_close": prev or None, "change": chg, "change_pct": (chg / prev * 100) if prev else None,
+            "trade_date": td.isoformat(), "obs_time": obs_local.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), "obs_inferred": 0,
+            "quote_type": "session close (EGX official)" if closed else "delayed intraday (EGX, ~15 min)",
+            "currency": EGX_CURRENCY.get(row.get("curr") or "", None), "trades": row.get("trades"), "egx_close": close, "egx_last": last}, None
+
+
+def _egx_pass(listings, stats, counts, job_id, done):
+    ls = [l for l in listings if l["exchange_code"] == "EG-EGX" and l.get("isin") and l["id"] not in done]
+    if not ls:
+        return
+    t0 = time.time()
+    try:
+        if len(ls) <= 3:              # a company page: one small search per listing instead of the whole market
+            rows, url = [], None
+            for l in ls:
+                rr, url, _ = egx_market_watch(search=l.get("ticker") or l["isin"])
+                rows += rr
+                stats.add("egx", requests=1)
+        else:
+            rows, url, _ = egx_market_watch()
+            stats.add("egx", requests=1)
+    except Exception as e:
+        stats.add("egx", requests=1, failed_requests=1, error=str(e)[:160])
+        stats.add("egx", seconds=time.time() - t0)
+        for l in ls:
+            stats.note(l["id"], "egx", f"failed: {str(e)[:100]}")
+        return
+    by_isin = {(r.get("isin") or "").upper(): r for r in rows}
+    st = tradingcal.status("EG-EGX")
+    con = db.conn()
+    with db.write_lock():
+        sid = db.add_source("egx", "quote-list", url, "EGX market watch (official; beta.egx.com.eg)", con=con)
+        for l in ls:
+            row = by_isin.get(l["isin"].upper())
+            if not row:
+                # the market watch lists the stocks that have traded in the session: absence = no trades yet today
+                stats.note(l["id"], "egx", "not in the EGX market watch (no trades in the session so far)" if st["state"] == "open" else "not in the EGX market watch")
+                continue
+            q, why = parse_egx_row(row)
+            if not q:
+                stats.note(l["id"], "egx", why)
+                continue
+            out = store(con, l, q, "egx", job_id, sid)
+            counts[out] = counts.get(out, 0) + 1
+            stats.outcome(l["id"], "egx", out, q)
+            if out != "rejected":
+                done.add(l["id"])
+                stats.add("egx", ok=1)
+        con.commit()
+    stats.add("egx", seconds=time.time() - t0)
+
+
+def _finish_checks(listings, stats):
+    """One line per listing on what this refresh found, kept apart from the displayed observation's own times."""
+    t = now_iso()
+    con = db.conn()
+    with db.write_lock():
+        for l in listings:
+            outs = stats.o.get(l["id"], [])
+            notes = stats.n.get(l["id"], [])
+            if any(o == "added" for _, o, _ in outs):
+                p, _, q = next(x for x in outs if x[1] == "added")
+                res, ok = f"newer observation from {p} ({q['trade_date']} {q['obs_time'][11:16]} UTC)", True
+            elif outs:
+                p, o, q = outs[0]
+                res, ok = f"no newer observation: {p} answered with {q['trade_date']} {q['obs_time'][11:16]} UTC", True
+            else:
+                res, ok = "no provider answered", False
+            if notes:
+                res += " | " + "; ".join(f"{p}: {n}" for p, n in notes[:3])
+            con.execute("UPDATE quote_latest SET checked_at=?, check_result=?, success_at=CASE WHEN ? THEN ? ELSE success_at END WHERE listing_id=?",
+                        (t, res[:400], 1 if ok else 0, t, l["id"]))
+        con.commit()
 
 
 # ---------------------------------------------------------------------------------------------- storage
@@ -142,13 +295,10 @@ def store(con, lst, q, provider, job_id, source_id=None, correction=False):
         (ex[5] and not q.get("obs_inferred")) or (bool(ex[5]) == bool(q.get("obs_inferred")) and q["obs_time"] > (ex[1] or ""))))
     same = ex and (q["trade_date"], q["obs_time"]) == (ex[0] or "", ex[1] or "")
     if ex and not newer and not same and not correction:
-        if q["trade_date"] == ex[0]:
-            # same session, but the stored observation has a real time: it is re-confirmed, not replaced
-            con.execute("UPDATE quote_latest SET retrieved_at=?, job_id=? WHERE listing_id=?", (t, job_id, lst["id"]))
-            return "unchanged"
-        return "older"
+        # same session with a better-timed stored observation, or an older one: nothing replaces the displayed
+        # observation and its retrieval time stays the time it was retrieved (the check itself is recorded separately)
+        return "unchanged" if q["trade_date"] == ex[0] else "older"
     if same and ex[2] == q["price"] and ex[3] == q.get("prev_close") and not correction:
-        con.execute("UPDATE quote_latest SET retrieved_at=?, job_id=? WHERE listing_id=?", (t, job_id, lst["id"]))
         return "unchanged"
     # equal session and time from a different provider: keep the incumbent unless it was an inferred-time list price
     if same and ex[4] != provider and q.get("obs_inferred") and not correction:
@@ -180,6 +330,14 @@ def _spark(symbols, host):
 class _Stats:
     def __init__(self):
         self.p = {}
+        self.o = {}                   # listing id -> [(provider, store outcome, observation)]
+        self.n = {}                   # listing id -> [(provider, note)]
+
+    def outcome(self, lid, prov, out, q):
+        self.o.setdefault(lid, []).append((prov, out, q))
+
+    def note(self, lid, prov, text):
+        self.n.setdefault(lid, []).append((prov, text))
 
     def add(self, prov, **kw):
         d = self.p.setdefault(prov, {"requests": 0, "ok": 0, "failed_requests": 0, "seconds": 0.0, "errors": []})
@@ -276,8 +434,10 @@ def _yahoo_pass(listings, stats, counts, job_id, done):
                 for l in want[sym]:
                     q, why = parse_spark(resp, l["exchange_code"])
                     if not q:
+                        stats.note(l["id"], "yahoo", why)
                         continue
                     out = store(con, l, q, "yahoo", job_id)
+                    stats.outcome(l["id"], "yahoo", out, q)
                     counts[out] = counts.get(out, 0) + 1
                     if out != "rejected":
                         done.add(l["id"])
@@ -317,6 +477,7 @@ def _list_pass(listings, stats, counts, job_id, done):
                     counts["rejected"] = counts.get("rejected", 0) + 1
                     continue
                 out = store(con, l, q, "stockanalysis", job_id, sid)
+                stats.outcome(l["id"], "stockanalysis", out, q)
                 counts[out] = counts.get(out, 0) + 1
                 if out != "rejected":
                     done.add(l["id"])
@@ -349,10 +510,7 @@ def _resolver(job_id, listing_ids, exchanges=()):
             if q.get("price") is None or not q.get("obs_time"):
                 failed += 1
                 continue
-            prev = q.get("prev_close")
-            obs = {"price": q["price"], "prev_close": prev, "change": (q["price"] - prev) if prev else None, "change_pct": ((q["price"] / prev - 1) * 100) if prev else None,
-                   "trade_date": q.get("trade_date") or q["obs_time"][:10], "obs_time": q["obs_time"], "obs_inferred": 0,
-                   "quote_type": "session close" if q.get("delay") == "end-of-day" else "delayed intraday", "currency": q.get("currency")}
+            obs = sa_quote_obs(q, l["exchange_code"])
             con = db.conn()
             with db.write_lock():
                 out = store(con, l, obs, "stockanalysis", job_id)
@@ -368,6 +526,29 @@ def _resolver(job_id, listing_ids, exchanges=()):
                  tickers_resolved=sum(v.get("resolved", 0) for v in tick.values()), tickers_checked=sum(v.get("checked", 0) for v in tick.values()))
         con.execute("UPDATE price_job SET counts=? WHERE id=?", (json.dumps(c), job_id))
         con.commit()
+
+
+def _resolver_inline(job_id, listing_ids, stats):
+    sa = providers.get("stockanalysis")
+    for lid in listing_ids[:5]:
+        l = db.row("SELECT * FROM listing WHERE id=?", (lid,))
+        if not l or not l.get("ticker"):
+            continue
+        try:
+            q = sa.quote(l)
+            stats.add("stockanalysis", requests=1)
+            if q.get("price") is None or not q.get("obs_time"):
+                stats.note(lid, "stockanalysis", "quote page without a price")
+                continue
+            obs = sa_quote_obs(q, l["exchange_code"])
+            con = db.conn()
+            with db.write_lock():
+                out = store(con, l, obs, "stockanalysis", job_id)
+                con.commit()
+            stats.outcome(lid, "stockanalysis", out, obs)
+        except Exception as e:
+            stats.add("stockanalysis", failed_requests=1, error=str(e)[:120])
+            stats.note(lid, "stockanalysis", f"failed: {str(e)[:80]}")
 
 
 TICKER_RESOLVE_MAX = 25
@@ -431,8 +612,10 @@ def _run(job_id, market, exchange):
         ls = scope_listings(market, exchange)
         no_ticker = [l for l in ls if not l.get("ticker")]
         _index_refresh(market, stats, job_id)
+        _egx_pass(ls, stats, counts, job_id, done)
         _yahoo_pass(ls, stats, counts, job_id, done)
         _list_pass(ls, stats, counts, job_id, done)
+        _finish_checks(ls, stats)
         missing = [l["id"] for l in ls if l["id"] not in done and l.get("ticker")]
         counts.update(listings=len(ls), priced=len(done), unresolved=len(missing), no_ticker=len(no_ticker))
         failed_reqs = sum(v["failed_requests"] for v in stats.p.values())
@@ -500,17 +683,19 @@ def refresh_listings(listing_ids, trigger="company"):
     def go():
         stats, counts, done = _Stats(), {}, set()
         try:
+            _egx_pass(ls, stats, counts, jid, done)
             _yahoo_pass(ls, stats, counts, jid, done)
             _list_pass(ls, stats, counts, jid, done)
             missing = [l["id"] for l in ls if l["id"] not in done and l.get("ticker")]
+            if missing:
+                _resolver_inline(jid, missing, stats)
+            _finish_checks(ls, stats)
             counts.update(listings=len(ls), priced=len(done), unresolved=len(missing))
             with db.write_lock():
                 con = db.conn()
                 con.execute("UPDATE price_job SET status=?, finished_at=?, listings=?, counts=?, providers=? WHERE id=?",
                             ("done" if not missing else "partial", now_iso(), len(ls), json.dumps(counts), json.dumps(stats.p), jid))
                 con.commit()
-            if missing:
-                _resolver(jid, missing)
         except Exception as e:
             with db.write_lock():
                 con = db.conn()

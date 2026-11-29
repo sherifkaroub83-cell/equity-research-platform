@@ -198,6 +198,8 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
                        (i.logo IS NOT NULL) has_logo
                        FROM issuer i JOIN listing l ON l.issuer_id=i.id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
                        WHERE {w} GROUP BY i.id ORDER BY {order} LIMIT ? OFFSET ?""", args + [limit, offset])
+    for r in rows:
+        r["qstate"] = tradingcal.quote_state(r["exchange_code"], r["trade_date"], None if r.get("obs_inferred") else r.get("obs_time"), r.get("quote_type")) if r.get("price") is not None else None
     return {"total": total, "rows": rows, "sort": sort if sort in DIR_SORTS else "default"}
 
 
@@ -313,8 +315,10 @@ def api_market_quotes(code: str, since: str = None):
     """Quotes updated since a time, for in-place updates of visible tables and cards (no page reload)."""
     code = _market(code)
     rows = db.rows(f"""SELECT l.id listing_id, l.issuer_id, ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred,
-                       ql.quote_type, ql.provider, ql.retrieved_at, ql.currency, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale
-                       FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE substr(l.exchange_code,1,2)=? AND ql.retrieved_at > ?""", (code, since or "0000"))
+                       ql.quote_type, ql.provider, ql.retrieved_at, ql.checked_at, ql.currency, l.exchange_code, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale
+                       FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE substr(l.exchange_code,1,2)=? AND (ql.retrieved_at > ? OR ql.checked_at > ?)""", (code, since or "0000", since or "0000"))
+    for r in rows:
+        r["qstate"] = tradingcal.quote_state(r["exchange_code"], r["trade_date"], None if r.get("obs_inferred") else r.get("obs_time"), r.get("quote_type"))
     idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
     return j({"now": db.now_iso(), "quotes": rows, "indices": idx})
 
@@ -814,6 +818,18 @@ def _fresh_state(has_data, data_date, fr, max_days, date_label, gap=False):
             "result": fr.get("last_result"), "error": fr.get("last_error"), "last_check_failed": failed}
 
 
+def _price_state(q):
+    """Data & Sources price card: the quote's state against the exchange's sessions (delayed, previous close, session
+    close, stale), with the source observation time, retrieval time, last refresh attempt and last success kept apart."""
+    if not q:
+        return {"state": "no data", "data_date": None, "date_label": "observed"}
+    qs = tradingcal.quote_state(q["exchange_code"], q["trade_date"], None if q["obs_inferred"] else q["obs_time"], q["quote_type"])
+    return {"state": qs["label"], "state_key": qs["state"], "detail": qs["detail"], "data_date": q["obs_time"], "obs_inferred": q["obs_inferred"], "trade_date": q["trade_date"],
+            "quote_type": q["quote_type"], "provider": q["provider"], "retrieved_at": q["retrieved_at"], "last_attempt": q.get("checked_at"), "last_success": q.get("success_at"),
+            "result": q.get("check_result"), "last_check_failed": bool(q.get("check_result") and q["check_result"].startswith("no provider answered")), "date_label": "observed",
+            "market": q["exchange_code"][:2]}
+
+
 @app.get("/api/company/{iid}/status")
 def api_company_status(iid: str):
     """Concise financial status: latest period found vs latest period extracted, gaps, freshness per domain."""
@@ -853,7 +869,7 @@ def api_company_status(iid: str):
     people = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM person_role WHERE issuer_id=?", (iid,))
     owners = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM ownership WHERE issuer_id=?", (iid,))
     own_research = db.row("SELECT MAX(last_confirmed) at, COUNT(*) n FROM research_item WHERE issuer_id=? AND topic='ownership'", (iid,))
-    q = db.row("""SELECT ql.trade_date, ql.obs_time, ql.retrieved_at FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE l.issuer_id=? ORDER BY l.is_primary DESC, ql.trade_date DESC LIMIT 1""", (iid,))
+    q = db.row("""SELECT ql.*, l.exchange_code FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE l.issuer_id=? ORDER BY l.is_primary DESC, ql.trade_date DESC LIMIT 1""", (iid,))
     reviewed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='reviewed'", (iid,))
     disputed = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=? AND review_status='disputed'", (iid,))
     alias = db.rows("SELECT alias, kind, lang, evidence FROM issuer_alias WHERE issuer_id=? AND status='verified' ORDER BY kind='legal' DESC", (iid,))
@@ -864,7 +880,7 @@ def api_company_status(iid: str):
         "gap": gap, "facts": len(facts), "reviewed": reviewed, "disputed": disputed,
         "latest_partial": {"period_end": latest_partial, "statements": stmts_for(latest_partial)} if latest_partial else None,
         "freshness": {
-            "prices": _fresh_state(bool(q), q["obs_time"] if q else None, fr.get("prices"), 4, "observed"),
+            "prices": _price_state(q),
             "financials": dict(_fresh_state(bool(latest_ext), latest_ext, fr.get("financials"), 200, "period end", gap=bool(gap)), latest_period=latest_ext),
             "ownership": dict(_fresh_state(bool((owners["n"] or 0) + (own_research["n"] or 0)), max(filter(None, [owners["at"], own_research["at"]]), default=None), fr.get("ownership"), 120, "last confirmed"),
                               items=(owners["n"] or 0) + (own_research["n"] or 0), named_holders=owners["n"] or 0),

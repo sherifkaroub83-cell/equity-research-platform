@@ -166,6 +166,105 @@ class Store(unittest.TestCase):
         self.assertEqual((stale["DDD"], stale["AAA"]), (1, 0))
 
 
+class Freshness(unittest.TestCase):
+    """EGX official market watch, session-based quote states, and refresh checks kept apart from observation times."""
+    CAIRO = ZoneInfo("Africa/Cairo")
+
+    @classmethod
+    def setUpClass(cls):
+        cls._path = db.DB_PATH
+        db.DB_PATH = os.path.join(tempfile.mkdtemp(), "fresh-test.db")
+        db._local.con = None
+        db.init()
+        providers.load_all()
+        con = db.conn()
+        con.execute("INSERT OR IGNORE INTO market(code,name,currency,timezone) VALUES('EG','Egypt','EGP','Africa/Cairo')")
+        con.execute("INSERT OR IGNORE INTO exchange(code,market,name,short) VALUES('EG-EGX','EG','The Egyptian Exchange','EGX')")
+        t = db.now_iso()
+        con.execute("INSERT INTO issuer(id,market,name,kind,created_at,updated_at) VALUES('EG-EGS95001C011','EG','Orascom Construction PLC','operating',?,?)", (t, t))
+        con.execute("""INSERT INTO listing(id,issuer_id,exchange_code,ticker,isin,name,currency,roster_key,first_seen,last_seen,is_primary)
+                       VALUES(70,'EG-EGS95001C011','EG-EGX','ORAS','EGS95001C011','Orascom Construction PLC','EGP','k70',?,?,1)""", (t, t))
+        con.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        db._local.con = None
+        db.DB_PATH = cls._path
+
+    def row(self, wt, last=781.0, close=780.3, prev=790.0):
+        return {"isin": "EGS95001C011", "reuters": "ORAS.CA", "lastPrice": last, "closePrice": close, "prevClose": prev, "writeTime": wt,
+                "lastTradeDate": "2026-11-26T00:00:00", "curr": "Egyptian Pound", "trades": 890}
+
+    def test_egx_row_open_and_closed(self):
+        q, _ = prices.parse_egx_row(self.row("202611291105"), datetime(2026, 11, 29, 11, 20, tzinfo=self.CAIRO))
+        self.assertEqual((q["price"], q["prev_close"], q["trade_date"], q["obs_time"], q["currency"]), (781.0, 790.0, "2026-11-29", "2026-11-29T09:05:00Z", "EGP"))
+        self.assertIn("delayed intraday", q["quote_type"])
+        q, _ = prices.parse_egx_row(self.row("202611291445", last=781.0, close=779.5), datetime(2026, 11, 29, 16, 0, tzinfo=self.CAIRO))
+        self.assertEqual((q["price"], q["quote_type"]), (779.5, "session close (EGX official)"))   # the official close after the session
+
+    def test_quote_states(self):
+        st = lambda d, t, qt, now: tradingcal.quote_state("EG-EGX", d, t, qt, now)["state"]
+        open_ = datetime(2026, 11, 29, 11, 20, tzinfo=self.CAIRO)
+        self.assertEqual(st("2026-11-26", None, "session close", open_), "previous_close")      # the case in the report
+        self.assertEqual(st("2026-11-29", "2026-11-29T09:05:00Z", "delayed intraday", open_), "delayed")
+        self.assertEqual(st("2026-11-26", None, "session close", datetime(2026, 11, 28, 12, 0, tzinfo=self.CAIRO)), "session_close")   # weekend
+        self.assertEqual(st("2026-11-25", None, "session close", datetime(2026, 11, 28, 12, 0, tzinfo=self.CAIRO)), "stale")
+        self.assertEqual(st(None, None, None, open_), "unavailable")
+
+    def test_refresh_checks_and_timestamps(self):
+        con = db.conn()
+        con.execute("DELETE FROM quote_latest")
+        lst = db.row("SELECT * FROM listing WHERE id=70")
+        old = {"price": 790.0, "prev_close": 763.0, "change": 27.0, "change_pct": 3.54, "trade_date": "2026-11-26", "obs_time": "2026-11-26T12:30:00Z",
+               "obs_inferred": 1, "quote_type": "end-of-day (quote page)", "currency": "EGP"}
+        prices.store(con, lst, old, "stockanalysis", "J0")
+        con.execute("UPDATE quote_latest SET retrieved_at='2026-11-27T15:00:00Z' WHERE listing_id=70")
+        con.commit()
+
+        def run(rows=None, fail=False):
+            def fake(search=None):
+                if fail:
+                    raise prices.net.FetchError("EGX market watch HTTP 503", 503, "u")
+                return rows, "https://beta.egx.com.eg/api/bff/egx/market-watch", db.now_iso()
+            stats, counts, done = prices._Stats(), {}, set()
+            with mock.patch.object(prices, "egx_market_watch", fake), mock.patch("app.tradingcal.status", lambda ex, now=None: {"state": "open"}):
+                prices._egx_pass([lst], stats, counts, "J", done)
+            prices._finish_checks([lst], stats)
+            return db.row("SELECT * FROM quote_latest WHERE listing_id=70")
+
+        # 1. the source has nothing newer (same session as stored): the old observation keeps its own retrieval time
+        q = run([])
+        self.assertEqual((q["price"], q["retrieved_at"]), (790.0, "2026-11-27T15:00:00Z"))
+        self.assertTrue(q["check_result"].startswith("no provider answered"))
+        self.assertIn("no trades in the session so far", q["check_result"])
+        # 2. a newer observation is stored with its source time
+        q = run([self.row("202611291105")])
+        self.assertEqual((q["price"], q["trade_date"], q["obs_time"], q["provider"]), (781.0, "2026-11-29", "2026-11-29T09:05:00Z", "egx"))
+        self.assertTrue(q["check_result"].startswith("newer observation"))
+        # 3. the same observation again: unchanged, nothing re-dated
+        r1 = q["retrieved_at"]
+        q = run([self.row("202611291105")])
+        self.assertEqual((q["obs_time"], q["retrieved_at"]), ("2026-11-29T09:05:00Z", r1))
+        self.assertTrue(q["check_result"].startswith("no newer observation"))
+        # 4. unchanged price, newer source time: accepted
+        q = run([self.row("202611291106")])
+        self.assertEqual((q["price"], q["obs_time"]), (781.0, "2026-11-29T09:06:00Z"))
+        # 5. an older fallback observation never replaces it
+        self.assertEqual(prices.store(con, lst, old, "stockanalysis", "J9"), "older")
+        self.assertEqual(db.scalar("SELECT price FROM quote_latest WHERE listing_id=70"), 781.0)
+        # 6. a failed provider keeps the stored price and says so
+        q = run(fail=True)
+        self.assertEqual((q["price"], q["obs_time"]), (781.0, "2026-11-29T09:06:00Z"))
+        self.assertIn("failed", q["check_result"])
+
+    def test_frozen_yahoo_series_and_date_only_quote_page(self):
+        q, why = prices.parse_spark(spark("2024-07-23T20:00:00", 71.05, [("2026-11-25", 71.05), ("2026-11-26", 71.05)], "EGP"), "EG-EGX")
+        self.assertIsNone(q)
+        self.assertIn("frozen", why)
+        o = prices.sa_quote_obs({"price": 790.0, "prev_close": 763.0, "obs_time": "2026-11-26T00:00:00Z", "trade_date": "2026-11-26", "delay": "end-of-day", "currency": "EGP"}, "EG-EGX")
+        self.assertEqual((o["obs_time"], o["obs_inferred"]), ("2026-11-26T12:30:00Z", 1))    # session close time, not midnight
+
+
 class Decoupled(unittest.TestCase):
     def test_financial_extraction_has_no_price_stages(self):
         plan = extract.plan_for({"id": "US-X", "market": "US", "cik": "1"}, {"exchange_code": "US-NYSE"})

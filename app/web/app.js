@@ -775,10 +775,10 @@
     let off = 0, seenOld = false, seenNone = false, since = null, needResort = false;
     const persist = () => sessionStorage.setItem("dir." + code, JSON.stringify({ ex: st.ex, sort: st.sort }));
     const quoteCells = (c) => {
-      const px = c.price != null ? `<span class="v">${fmt.n(c.price, decimalsFor(c.price))}</span><span class="s">${esc(c.currency || "")} · ${c.trade_date ? shortDate(c.trade_date) : ""}${c.stale ? " · older session" : ""}</span>` : `<span class="na" title="No price stored: ${c.ticker ? "no provider answered for this ticker yet" : "no ticker resolved yet"}">no price</span>`;
+      const px = c.price != null ? `<span class="v">${fmt.n(c.price, decimalsFor(c.price))}</span><span class="s">${esc(c.currency || "")} · ${c.trade_date ? shortDate(c.trade_date) : ""}${c.qstate && c.qstate.state === "delayed" ? " · " + new Date(c.obs_time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ[code] }) : c.qstate && c.qstate.state === "previous_close" ? " · prev. close" : c.stale ? " · older session" : ""}</span>` : `<span class="na" title="No price stored: ${c.ticker ? "no provider answered for this ticker yet" : "no ticker resolved yet"}">no price</span>`;
       const ch = c.change_pct != null ? `<span class="p ${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct)}</span><span class="a">${fmt.chg(c.change, decimalsFor(c.price || 1))}</span>`
         : c.price != null ? `<span class="na" title="No meaningful previous close (missing or zero), so the change is unavailable">unavailable</span>` : "";
-      const tip = c.price != null ? `${c.quote_type || ""} · ${c.provider}${c.obs_inferred ? " · session date only" : ` · observed ${fmt.when(c.obs_time, TZ[code])}`}${c.prev_close ? ` · previous close ${fmt.n(c.prev_close, decimalsFor(c.prev_close))}` : ""}` : "";
+      const tip = c.price != null ? `${c.qstate ? c.qstate.label + " (" + c.qstate.detail + ") · " : ""}${c.quote_type || ""} · ${c.provider}${c.obs_inferred ? " · session date only" : ` · observed ${fmt.when(c.obs_time, TZ[code])}`}${c.prev_close ? ` · previous close ${fmt.n(c.prev_close, decimalsFor(c.prev_close))}` : ""}` : "";
       return [px, ch, tip];
     };
     const rowHTML = (c) => { const [px, ch, tip] = quoteCells(c);
@@ -960,11 +960,19 @@
     const delay = q ? (q.delay || "delayed") : null;
     const desc = iss.description;
     const ds = iss.description_source;
-    const qtLabel = q ? (q.quote_type === "delayed intraday" ? `Delayed intraday, observed ${fmt.when(q.obs_time, tz)}` : q.obs_inferred ? `Close of ${fmt.date(q.trade_date)} (provider gives the session date only)` : `Session close ${fmt.date(q.trade_date)}, observed ${fmt.when(q.obs_time, tz)}`) : "";
+    const qs = q && q.state ? q.state : null;
+    const QSC = { live: "ok", delayed: "ok", session_close: "teal", previous_close: "warn", stale: "bad", unavailable: "bad" };
+    const qtLabel = q ? (q.obs_inferred ? `Session ${fmt.date(q.trade_date)} · the source gives the session date only` : `Session ${fmt.date(q.trade_date)} · source time ${fmt.when(q.obs_time, tz)}`) : "";
+    const checkLine = q && q.checked_at ? (/^newer observation/.test(q.check_result || "") ? `Checked ${fmt.ago(q.checked_at)}: newer observation stored`
+      : /^no newer/.test(q.check_result || "") ? `Checked ${fmt.ago(q.checked_at)}. Latest available from this source remains ${q.obs_inferred ? "the close of " + fmt.date(q.trade_date) : fmt.when(q.obs_time, tz)}${/failed/.test(q.check_result) ? " (a provider failed this time - hover for details)" : ""}`
+      : `Checked ${fmt.ago(q.checked_at)}. No source returned a newer observation${/failed/.test(q.check_result || "") ? " (a provider failed)" : ""}; latest available remains ${q.obs_inferred ? "the close of " + fmt.date(q.trade_date) : fmt.when(q.obs_time, tz)} from ${q.provider}`) : "";
     const pxBlock = q ? `<div class="kicker">${esc(l.exchange_short)} ${esc(l.ticker || "")} · last price</div>
       <div class="px">${fmt.n(q.price, decimalsFor(q.price))}<small>${esc(q.currency)}</small></div>
       <div class="pchg">${q.change_pct != null ? chgHTML(q.change, q.change_pct) : '<span class="muted small">change unavailable (no meaningful previous close)</span>'} <span class="small muted" style="font-family:var(--sans)">vs previous close ${q.prev_close != null ? fmt.n(q.prev_close, decimalsFor(q.prev_close)) : "—"}</span></div>
-      <div class="pmeta"><span class="qtype">${q.stale ? '<span class="tag warn">older session</span>' : ""}${esc(qtLabel)}</span> · ${q.source_url ? `<a href="${esc(q.source_url)}" target="_blank" rel="noopener">${esc(q.provider)}</a>` : esc(q.provider)} · read ${esc(fmt.ago(q.retrieved_at))}</div>
+      <div class="pmeta"><span class="qtype">${qs ? `<span class="tag ${QSC[qs.state] || ""}" title="${esc(qs.detail)}">${esc(qs.label)}</span> ` : ""}${esc(qtLabel)}</span></div>
+      <div class="pmeta">${esc(q.quote_type || "")} · ${q.source_url ? `<a href="${esc(q.source_url)}" target="_blank" rel="noopener">${esc(q.provider)}</a>` : esc(q.provider)} · retrieved ${esc(fmt.when(q.retrieved_at, tz))}</div>
+      ${checkLine ? `<div class="pmeta" id="pxcheck" title="${esc(q.check_result || "")}">${esc(checkLine)}</div>` : ""}
+      ${qs && qs.state === "previous_close" ? `<div class="pmeta" style="color:var(--warn)">${esc(qs.detail)}</div>` : ""}
       ${d.market_cap ? `<div class="pmeta">Market cap <b class="num">${fmt.big(d.market_cap.value, d.market_cap.currency)}</b> <span title="${esc(d.market_cap.source || "")}">(${esc(d.market_cap.method)})</span></div>` : ""}` :
       `<div class="kicker">Price</div><div class="px muted">—</div><div class="pmeta">${d.last_bar ? `Last stored close ${fmt.n(d.last_bar.close)} on ${fmt.date(d.last_bar.d)} (${esc(d.last_bar.provider)})` : l && l.ticker ? "No price stored yet - refresh the price below." : "No ticker resolved yet - Extract Financials resolves it from the issuer's own pages; prices follow automatically."}</div>`;
     d.rejected_quotes = d.rejected_quotes.filter(r => !q || !r.trade_date || r.trade_date >= (q.trade_date || ""));   // only rejections that bear on the current price
@@ -1204,7 +1212,9 @@
     const per = (pe, m) => pe ? (m === 12 ? `FY${pe.slice(0, 4)}` : `${m ? m + "M" : "period"} to ${fmt.date(pe)}`) : "—";
     const stTags = (o) => o ? Object.entries(o).map(([k, v]) => `<span class="tag ${v === "extracted" ? "ok" : v === "partial" || v === "disputed" ? "warn" : "bad"}" title="${v === "partial" ? "some lines stored, not enough for a complete statement" : v}">${v === "extracted" ? "✓" : v === "partial" ? "◐" : v === "disputed" ? "?" : "✗"} ${STL[k]}${v === "partial" ? " (partial)" : ""}</span>`).join(" ") : "";
     const cell = (t, main, sub, tag) => `<div><div class="t"><span>${t}</span>${tag || ""}</div><div class="v">${main}</div><div class="tiny muted">${sub}</div></div>`;
-    const STATE = { current: "ok", aging: "warn", stale: "bad", "no data": "bad" };
+    const STATE = { current: "ok", aging: "warn", stale: "bad", "no data": "bad", Live: "ok", Stale: "bad", "Previous close": "warn", "Session close": "teal", "Last delayed quote": "teal", "Last quote of session": "teal", "Timestamp unavailable": "bad" };
+    const pst = fr.prices;
+    if (pst.state && /^Delayed/.test(pst.state)) STATE[pst.state] = "ok";
     const stTag = (f) => `<span class="tag ${STATE[f.state] || ""}">${esc(f.state)}</span>${f.last_check_failed ? ' <span class="tag bad" title="' + esc(f.error || f.result || "") + '">last check failed</span>' : ""}`;
     const checks = (f) => [f.last_attempt ? `last checked ${fmt.ago(f.last_attempt)}${f.result ? " (" + esc(f.result) + ")" : ""}` : "never checked",
                            f.last_success && f.last_success !== f.last_attempt ? `last successful ${fmt.ago(f.last_success)}` : ""].filter(Boolean).join(" · ");
@@ -1212,7 +1222,8 @@
       ${g ? `<div class="note" style="margin:14px 0 0"><b>Newer filing not fully extracted:</b> ${per(g.period_end, g.months)} statements were found ${g.filings[0] && g.filings[0].published_at ? "(published " + esc(String(g.filings[0].published_at).slice(0, 10)) + ")" : g.filings[0] ? "(first seen " + fmt.ago(g.filings[0].first_seen) + ")" : ""} - ${stTags(g.statements)}.
         <span class="row wrap" style="gap:6px;margin-top:6px;display:inline-flex">${g.filings.map(f => `<button class="btn sm" data-retry="${f.id}">Retry extraction · ${esc((f.title || "").replace(/^Q\d \d{4} - /, ""))}</button>`).join("")}</span></div>` : ""}
       <div class="fresh" style="grid-template-columns:repeat(4,1fr)">
-        ${cell("Prices", fr.prices.data_date ? "observed " + esc(fmt.when(fr.prices.data_date)) : "no quote stored", checks(fr.prices), stTag(fr.prices))}
+        ${cell("Prices", pst.data_date ? (pst.obs_inferred ? `session ${esc(fmt.date(pst.trade_date))} (date only)` : `source time ${esc(fmt.when(pst.data_date, TZ[pst.market] || undefined))}`) + `<div class="tiny muted">${esc(pst.detail || "")}</div>` : "no quote stored",
+               pst.data_date ? `${esc(pst.provider)} · ${esc(pst.quote_type || "")} · retrieved ${fmt.ago(pst.retrieved_at)} · ${checks(pst)}` : checks(pst), stTag(pst))}
         ${cell("Financials", le.period_end ? `latest complete: <b>${per(le.period_end, le.period_end.slice(5) === "12-31" ? 12 : null)}</b> ${stTags(le.statements)}` : `no complete statement extracted${s.facts ? ` (${s.facts} figure${s.facts > 1 ? "s" : ""} stored)` : ""}`,
                `${s.latest_partial ? `partial: ${per(s.latest_partial.period_end)} ${stTags(s.latest_partial.statements)} · ` : ""}${lf ? `latest found: ${per(lf.period_end, lf.months)}${lf.published_at ? ", published " + esc(String(lf.published_at).slice(0, 10)) : ", publication date not stated"}` : "no filing found"} · ${s.facts} figures${s.disputed ? `, ${s.disputed} disputed` : ""}${s.reviewed ? `, ${s.reviewed} reviewed by a person` : ""} · ${checks(fr.financials)}`,
                stTag(fr.financials))}
