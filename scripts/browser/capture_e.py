@@ -1,4 +1,4 @@
-"""Screenshot helper: python evidence/capture_e.py <out_folder> <name> <WxH> <url_fragment> [budget_ms]"""
+"""Screenshot helper: python scripts/browser/capture_e.py <out_folder> <name> <WxH> <url_fragment> [budget_ms]"""
 import os
 import subprocess
 import sys
@@ -6,7 +6,8 @@ import sys
 CH = os.path.expanduser(r"~\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe")
 out, name, size, frag = sys.argv[1:5]
 budget = sys.argv[5] if len(sys.argv) > 5 else "15000"
-path = os.path.join(os.path.dirname(os.path.abspath(__file__)), out, name + ".png")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+path = os.path.join(ROOT, "docs", "evidence", out, name + ".png")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 if os.path.exists(path):
     os.remove(path)

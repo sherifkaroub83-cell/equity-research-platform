@@ -176,7 +176,7 @@ class SmePage(unittest.TestCase):
         self.assertEqual(rs[1]["parent"], "Integrated Engineering Group S.A.E")
         import shutil
         d2 = tempfile.mkdtemp()
-        shutil.copy(os.path.join(ROOT, "reports", "EGX-SME-capture-2026-11-26.json"), d2)
+        shutil.copy(os.path.join(ROOT, "docs", "reports", "EGX-SME-capture-2026-11-26.json"), d2)
         with mock.patch.object(rosters, "INBOX", d2):
             rs = rosters.src_egx_sme_page()
         self.assertEqual(len(rs), 14)

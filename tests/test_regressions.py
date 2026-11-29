@@ -2,7 +2,7 @@
 
 Run:  python -m unittest discover -s tests -v      (from the project folder)
 No network access is needed. The Orascom 9M 2026 statements PDF is used when present
-(evidence/2026-11-27d/docs/orascom-9M-2026.pdf); those tests are skipped otherwise.
+(docs/evidence/2026-11-27d/docs/orascom-9M-2026.pdf, local only); those tests are skipped otherwise.
 """
 import os
 import sys
@@ -15,7 +15,7 @@ from app import statements as S                      # noqa: E402
 from app.stmt_rules import assess, identities, _decimals  # noqa: E402
 from app import discovery, identity, research        # noqa: E402
 
-ORASCOM_PDF = os.path.join(ROOT, "evidence", "2026-11-27d", "docs", "orascom-9M-2026.pdf")
+ORASCOM_PDF = os.path.join(ROOT, "docs", "evidence", "2026-11-27d", "docs", "orascom-9M-2026.pdf")
 
 
 class UnitDetection(unittest.TestCase):

@@ -133,7 +133,7 @@ def main():
             if busy:
                 print(f"An older copy of THIS app is running and is busy: {what}.")
                 print("It was NOT restarted, so the extraction continues. The update will be activated by the next start once")
-                print("the extraction has finished (or run ACTIVATE-WHEN-IDLE.cmd to activate it automatically then).")
+                print("the extraction has finished (or run scripts\\ACTIVATE-WHEN-IDLE.cmd to activate it automatically then).")
                 if "--no-browser" not in sys.argv:
                     webbrowser.open(url)
                 return

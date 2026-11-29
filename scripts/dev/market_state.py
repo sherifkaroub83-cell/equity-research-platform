@@ -1,6 +1,7 @@
-"""Facts / filings / runs / job items for a set of issuers: python evidence/market_state.py <name filter> [label]"""
-import json, sqlite3, sys
-c = sqlite3.connect("file:data/research.db?mode=ro", uri=True); c.row_factory = sqlite3.Row
+"""Facts / filings / runs / job items for a set of issuers: python scripts/dev/market_state.py <name filter> [label]"""
+import json, os, sqlite3, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+c = sqlite3.connect("file:" + os.path.join(ROOT, "data", "research.db").replace("\\", "/") + "?mode=ro", uri=True); c.row_factory = sqlite3.Row
 q = sys.argv[1]
 out = []
 for r in c.execute("SELECT i.id, i.name, i.market FROM issuer i JOIN listing l ON l.issuer_id=i.id AND l.is_primary=1 WHERE i.market='EG' AND (i.name LIKE ? OR i.legal_name LIKE ?) GROUP BY i.id ORDER BY i.name", (f"%{q}%", f"%{q}%")):

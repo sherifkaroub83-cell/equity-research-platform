@@ -249,7 +249,34 @@ def import_runs(con):
     return n
 
 
+SEED = os.path.join(ROOT, "data", "seed")
+
+
+def materialize_seed():
+    """A fresh clone carries its starting data in data/seed/ (versioned). The running installation and the legacy
+    engine read and rewrite data/listings, data/issuers, data/snapshot and config/tracked.json, which are local and
+    not versioned: copy each seed file there only when it does not exist yet, so local data is never overwritten."""
+    import shutil
+    copied = 0
+    for sub in ("listings", "issuers", "snapshot"):
+        src = os.path.join(SEED, sub)
+        if not os.path.isdir(src):
+            continue
+        dst = os.path.join(ROOT, "data", sub)
+        os.makedirs(dst, exist_ok=True)
+        for name in os.listdir(src):
+            if not os.path.exists(os.path.join(dst, name)):
+                shutil.copy2(os.path.join(src, name), os.path.join(dst, name))
+                copied += 1
+    tracked, example = os.path.join(ROOT, "config", "tracked.json"), os.path.join(ROOT, "config", "tracked.example.json")
+    if not os.path.exists(tracked) and os.path.exists(example):
+        shutil.copy2(example, tracked)
+        copied += 1
+    return copied
+
+
 def run():
+    materialize_seed()
     db.init()
     con = db.conn()
     with db.write_lock():

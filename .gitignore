@@ -1,31 +1,44 @@
-# downloaded third-party documents and raw provider responses (re-fetched by Extract & Update)
-data/docs/
-data/raw/
-data/cache/
-data/inbox/
-data/logs/
-# SQLite runtime files (the database itself is committed after a checkpoint)
-data/*.db-wal
-data/*.db-shm
-data/*.db-journal
+# ---------------------------------------------------------------- runtime data (local to each installation, never versioned)
+# Everything under data/ is written by the running app or the legacy engine: the SQLite database,
+# downloaded filings, OCR output, caches, run logs, engine output and the generated dashboard.
+# Only data/seed/ (the starting data a fresh clone copies into place on first start) is versioned.
+/data/*
+!/data/seed/
+# SQLite side files wherever a database is opened (test instances, copies)
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+# the legacy engine rewrites its tracked-company list; config/tracked.example.json is the versioned seed
+/config/tracked.json
+# older location of the generated legacy dashboard (now data/dashboard/START-HERE.html)
+/START-HERE.html
+# backups made before migrations and reorganisations
+/backups/
+
+# ---------------------------------------------------------------- credentials and machine-local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# ---------------------------------------------------------------- Python and tooling
 __pycache__/
 *.pyc
 .venv/
 venv/
-.env
-.claude/settings.local.json
-backups/
-# source documents copied into evidence folders (third-party PDFs)
-evidence/*/docs/
-# database and runtime state written by the running app (backed up under backups/, not versioned)
-data/research.db
-data/runs.jsonl
-data/status.json
-# generated evidence folders (screenshots, run dumps); scripts under evidence/ stay versioned
-evidence/2026-11-27c/
-evidence/2026-11-27d/
-evidence/2026-11-28/
-evidence/2026-11-27-market/
-evidence/2026-11-28-markets/
-evidence/2026-11-28-prices/
-data/cache/
+node_modules/
+.pytest_cache/
+
+# ---------------------------------------------------------------- verification evidence
+# Selected evidence folders (screenshots and checks referenced from docs/reports) are versioned.
+# Third-party source documents copied next to them, checks run against the live installation,
+# and the large generated dumps stay local.
+docs/evidence/*/docs/
+docs/evidence/*-live/
+docs/evidence/2026-11-27c/
+docs/evidence/2026-11-27d/
+docs/evidence/2026-11-28/
+docs/evidence/2026-11-27-market/
+docs/evidence/2026-11-28-markets/
+docs/evidence/2026-11-28-prices/

@@ -1,10 +1,11 @@
-"""Re-capture the evidence screenshots from the running app (python evidence/capture.py)."""
+"""Re-capture the evidence screenshots from the running app (python scripts/browser/capture.py)."""
 import os
 import subprocess
 import sys
 
 CH = os.path.expanduser(r"~\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe")
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "2026-11-27")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, "docs", "evidence", "2026-11-27")
 BASE = "http://127.0.0.1:8765/"
 SHOTS = [
     ("02-after-cleopatra-profile", "1440,1500", "#/c/EG-EGS729J1C018", 10000),

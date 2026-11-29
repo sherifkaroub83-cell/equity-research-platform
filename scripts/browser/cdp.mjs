@@ -1,6 +1,6 @@
 // Drive the real app in Chrome through the DevTools protocol (no extra packages; Node 22+ has WebSocket).
-//   node evidence/cdp.mjs launch                 start headless Chrome with a debugging port (kept running)
-//   node evidence/cdp.mjs run <steps.json> <outdir>
+//   node scripts/browser/cdp.mjs launch                 start headless Chrome with a debugging port (kept running)
+//   node scripts/browser/cdp.mjs run <steps.json> <outdir>
 // steps: [{"open":"#/m/EG"}, {"newtab":"#/"}, {"closetab":true}, {"wait":1500}, {"until":"js expr", "timeout":60000},
 //         {"click":"css"}, {"type":["css","text"]}, {"eval":"js"}, {"shot":"name", "full":true}, {"viewport":[390,844]}]
 import { spawn } from "node:child_process";

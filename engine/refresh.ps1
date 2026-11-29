@@ -4,7 +4,7 @@
 #   refresh.ps1 company <issuerId> .. -> check companies for new financials
 #   refresh.ps1 tracked               -> check all tracked companies
 #   refresh.ps1 all                   -> lists + tracked companies
-#   refresh.ps1 build                 -> rebuild START-HERE.html from stored data
+#   refresh.ps1 build                 -> rebuild data\dashboard\START-HERE.html from stored data
 param([Parameter(Position = 0)][string]$Command = '', [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Args2 = @(), [switch]$KeepOpen)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -108,7 +108,7 @@ function Show-Center {
     $bCompany.Add_Click({ if ($list.SelectedIndex -lt 0) { [System.Windows.Forms.MessageBox]::Show('Search for a company and select it in the list first.', 'Refresh Center') | Out-Null; return }; $it = $script:shown[$list.SelectedIndex]; & $startJob ('check ' + $it[0]) ('company ' + $it[1]) })
     $bTracked.Add_Click({ & $startJob 'check all tracked companies' 'tracked' })
     $bBuild.Add_Click({ & $startJob 'rebuild dashboard' 'build' })
-    $bOpen.Add_Click({ Start-Process (Join-Path $root 'START-HERE.html') })
+    $bOpen.Add_Click({ Start-Process (Join-Path $root 'data\dashboard\START-HERE.html') })
     $search.Add_TextChanged({ & $filter })
     & $loadIndex; & $filter
     & $append ('Ready. Data folder: ' + $script:Data)

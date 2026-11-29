@@ -1,5 +1,5 @@
-"""Write reports/directory-audit-<date>.md and .csv from the before-counts and the reconciliation runs.
-Usage: python reports/make_directory_audit.py  (run from the project folder after the reconciliation runs)"""
+"""Write docs/reports/directory-audit-<date>.md and .csv from the before-counts and the reconciliation runs.
+Usage: python docs/reports/make_directory_audit.py  (run from the project folder after the reconciliation runs)"""
 import csv
 import json
 import os
@@ -7,7 +7,7 @@ import sqlite3
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 DATE = "2026-11-28"
 before = json.load(open(os.path.join(HERE, f"directory-before-{DATE}.json"), encoding="utf-8"))
 runs = json.load(open(os.path.join(HERE, "directory-audit-runs.json"), encoding="utf-8"))

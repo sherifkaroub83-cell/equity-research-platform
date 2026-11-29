@@ -46,6 +46,7 @@ function Build-Dashboard([scriptblock]$log) {
     $tpl = [IO.File]::ReadAllText((Join-Path (Join-Path $script:Root 'engine') 'dashboard.template.html'), [Text.Encoding]::UTF8)
     $snapJson = 'null'; if ($snap) { $snapJson = JW $snap }
     $html = $tpl.Replace('/*__DATA__*/null', (JW $data)).Replace('/*__SNAP__*/null', $snapJson)
-    WriteAtomic (Join-Path $script:Root 'START-HERE.html') $html
-    if ($log) { & $log ('Dashboard rebuilt: START-HERE.html (' + [int]($html.Length / 1024) + ' KB)') }
+    $dash = Join-Path (Join-Path $script:Root 'data') 'dashboard'; [IO.Directory]::CreateDirectory($dash) | Out-Null
+    WriteAtomic (Join-Path $dash 'START-HERE.html') $html
+    if ($log) { & $log ('Dashboard rebuilt: data\dashboard\START-HERE.html (' + [int]($html.Length / 1024) + ' KB)') }
 }

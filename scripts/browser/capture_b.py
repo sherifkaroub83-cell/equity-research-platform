@@ -1,10 +1,11 @@
-"""Screenshots for the 27 Nov 2026 research / retry / Arabic session (python evidence/capture_b.py [name ...])."""
+"""Screenshots for the 27 Nov 2026 research / retry / Arabic session (python scripts/browser/capture_b.py [name ...])."""
 import os
 import subprocess
 import sys
 
 CH = os.path.expanduser(r"~\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe")
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "2026-11-27b")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, "docs", "evidence", "2026-11-27b")
 BASE = "http://127.0.0.1:8765/"
 SHOTS = [
     ("02-ibnsina-after-top", "1440,1600", "#/c/EG-EGS512O1C012"),

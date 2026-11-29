@@ -12,10 +12,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -c "import fastapi, uvicorn, httpx, bs4, lxml, pypdfium2, psutil" 2>nul
+python -c "import fastapi, uvicorn, httpx, bs4, lxml, pypdf, pypdfium2, psutil, tzdata" 2>nul
 if errorlevel 1 (
   echo Installing required Python packages ^(one time^)...
   python -m pip install --user -r "%~dp0requirements.txt"
 )
-python -m app
+rem options are passed through, e.g. START.cmd --no-browser
+python -m app %*
 if errorlevel 1 pause

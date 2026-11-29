@@ -1,9 +1,10 @@
-"""Per-stage timing of extraction runs: python evidence/run_timings.py <run_id> [<run_id> ...]"""
+"""Per-stage timing of extraction runs: python scripts/dev/run_timings.py <run_id> [<run_id> ...]"""
+import os
 import sqlite3
 import sys
 from datetime import datetime
 
-c = sqlite3.connect("data/research.db")
+c = sqlite3.connect("file:" + os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "research.db").replace("\\", "/") + "?mode=ro", uri=True)
 f = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
 for rid in sys.argv[1:]:
     r = c.execute("SELECT r.started_at, r.finished_at, r.status, r.scope, i.name FROM extraction_run r LEFT JOIN issuer i ON i.id=r.issuer_id WHERE r.id=?", (rid,)).fetchone()

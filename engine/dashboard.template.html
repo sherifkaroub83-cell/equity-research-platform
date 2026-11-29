@@ -659,7 +659,7 @@ function viewMarkets(){
       return `<tr class="click" data-go="issuer/${e(o.id)}"><td class="l wrap"><b>${e(o.name||d.name)}</b></td><td class="l">${l?e((l.ticker||l.isin)+" · "+(VEN[l.venue]||{}).short):"—"}</td><td class="l">${e(lp)}</td><td class="l wrap small">${e((d.source||{}).method||"")}</td><td class="l small">${lastCheckPill(d)}</td></tr>`; }).join("") || `<tr><td colspan="5" class="l note">None yet. Use REFRESH.cmd → “Check a company for new financials”.</td></tr>`}
     </tbody></table></div>
   ${SNAP?`<div class="card mt co-card" data-go="saved/overview"><span class="open">Open →</span><h2>Saved analysis: stc vs Mobily (FY2023–FY2025)</h2><p class="note">The original comparison built from the companies’ annual reports (manual import of 26 Nov 2026), with price history and the stc–Mobily comparison. Kept as a dated snapshot and not overwritten by refreshes.</p></div>`:""}
-  <p class="howto mt">To update: double-click <b>REFRESH.cmd</b> in this folder. In the Refresh Center you can refresh company lists by market or check a selected company for new financials. The dashboard is rebuilt automatically; refresh this page afterwards.</p>`;
+  <p class="howto mt">To update: double-click <b>scripts\\REFRESH.cmd</b> in the project folder. In the Refresh Center you can refresh company lists by market or check a selected company for new financials. The dashboard is rebuilt automatically; refresh this page afterwards.</p>`;
   bindGo();
   const gs=document.getElementById("gsearch"); gs.oninput=()=>{ const q=gs.value.trim().toLowerCase(); const box=document.getElementById("gres"); if(q.length<2){box.innerHTML="";return;}
     const rows=[]; for(const [vid,list] of Object.entries(D.listings)) for(const r of list){ if(((r[0]||"")+" "+r[1]+" "+(r[2]||"")+" "+(r[6]||"")).toLowerCase().includes(q)) { rows.push([vid,r]); if(rows.length>40) break; } }
@@ -767,7 +767,7 @@ function viewIssuer(iid){
     <div class="card"><h2>Listings</h2><table class="t vt"><tbody>${o.listings.map(l=>`<tr><td class="l"><b>${e(l.ticker||"—")}</b><div class="small">${e((VEN[l.venue]||{}).name||l.venue)}</div></td><td class="l wrap small">${e(l.secType||"")}${l.isin?`<div class="mono">${e(l.isin)}</div>`:""}${l.sector?`<div>${e(l.sector)}</div>`:""}${l.missing?`<div><span class="pill warn">not in latest roster</span></div>`:""}</td></tr>`).join("") || `<tr><td class="l note">Not in an imported directory.</td></tr>`}</tbody></table>
       <h3 class="mt">Last check</h3><div class="kv small">${doc&&doc.lastCheck? `${lastCheckPill(doc)}<br>Attempted ${dt(doc.lastCheck.attemptedAt)} · last success ${dt(doc.lastCheck.succeededAt)}<br>Source: ${doc.lastCheck.sourceUrl?`<a href="${e(doc.lastCheck.sourceUrl)}" target="_blank" rel="noopener">${e(doc.lastCheck.source)}</a>`:e(doc.lastCheck.source||"")}${doc.lastCheck.error?`<br><span class="pill bad">${e(doc.lastCheck.error)}</span>`:""}` : "Not checked yet."}</div>
       ${regd?`<h3 class="mt">Registered source</h3><p class="small note">${e(regd.label)} — <a href="${e(regd.page)}" target="_blank" rel="noopener">IR page</a>. ${e(regd.note||"")}</p>`:""}
-      <p class="howto small mt">Check for new financials: double-click <b>REFRESH.cmd</b> → search “${e((o.listings[0]||{}).ticker||(o.listings[0]||{}).isin||o.name)}” → <b>Check selected company</b>.</p>
+      <p class="howto small mt">Check for new financials: double-click <b>scripts\\REFRESH.cmd</b> → search “${e((o.listings[0]||{}).ticker||(o.listings[0]||{}).isin||o.name)}” → <b>Check selected company</b>.</p>
     </div>
   </div>
   ${filings.length?`<div class="card mt"><h2>Filings located</h2><table class="t vt"><thead><tr><th class="l">Filing</th><th class="l">Period</th><th class="l">Published (source date)</th><th class="l">First retrieved</th><th class="l">Status</th><th class="l">Open</th></tr></thead><tbody>
@@ -821,7 +821,7 @@ function viewCompare(){
   bindGo();
   const draw=()=>{
     const A=ISS[CMP.a], B=ISS[CMP.b], body=document.getElementById("cmpbody");
-    if(!A||!B||!A.doc||!B.doc){ body.innerHTML='<p class="note">Need two companies with extracted annual figures. Check more companies via REFRESH.cmd.</p>'; return; }
+    if(!A||!B||!A.doc||!B.doc){ body.innerHTML='<p class="note">Need two companies with extracted annual figures. Check more companies via scripts\\REFRESH.cmd.</p>'; return; }
     const yrs=d=>new Set(annualSeries(d,"revenue").map(f=>f.periodEnd.slice(0,4)));
     const ya=yrs(A.doc), yb=yrs(B.doc); const common=[...ya].filter(y=>yb.has(y)).sort().reverse().slice(0,3);
     const byYear=(d,m,y)=>annualSeries(d,m).find(f=>f.periodEnd.slice(0,4)===y);
