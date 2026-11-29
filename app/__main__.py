@@ -167,6 +167,9 @@ def main():
     if "--no-prices" not in sys.argv:
         from . import prices
         prices.start_background()          # quotes and index levels: own schedule, independent of financial extraction
+    if "--no-sim" not in sys.argv:
+        from . import sim
+        sim.start_background()             # simulation: pending orders, monthly contributions, valuation snapshots (own thread)
     if "--no-rosters" not in sys.argv:
         from . import rosters
         rosters.start_background()         # weekly company-list reconciliation, separate from prices and extraction

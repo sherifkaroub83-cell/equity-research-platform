@@ -71,6 +71,12 @@
     // markers (corporate actions)
     for (const mk of opts.markers || []) {
       const x = X(t(mk.d)); if (x < m.l || x > W - m.r) continue;
+      if ((mk.kind === "buy" || mk.kind === "sell") && mk.v != null) {        // simulated trades: a triangle at the trade price
+        const y = Y(mk.v), up = mk.kind === "buy", col = up ? "#1E6B67" : "#B23A2C";
+        const tri = el("path", { d: up ? `M${x},${y + 3} l-6,10 h12 z` : `M${x},${y - 3} l-6,-10 h12 z`, fill: col, stroke: "#fff", "stroke-width": 1 }, svg);
+        const ti = el("title", {}, tri); ti.textContent = mk.label;
+        continue;
+      }
       el("line", { x1: x, x2: x, y1: H - m.b - 14, y2: H - m.b, stroke: mk.kind === "split" ? "#B23A2C" : "#9A5B32", "stroke-width": 1.4 }, svg);
       const c = el("circle", { cx: x, cy: H - m.b - 16, r: 4, fill: mk.kind === "split" ? "#B23A2C" : "#9A5B32" }, svg);
       const ti = el("title", {}, c); ti.textContent = mk.label;

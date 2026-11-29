@@ -856,7 +856,7 @@
       return [px, ch, tip];
     };
     const rowHTML = (c) => { const [px, ch, tip] = quoteCells(c);
-      return `<tr class="click ${c.stale ? "stale" : ""}" data-c="${c.id}" data-lid="${c.listing_id}"><td><a href="#/c/${c.id}"><b>${esc(c.name)}</b></a>${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}</td>
+      return `<tr class="click ${c.stale ? "stale" : ""}" data-c="${c.id}" data-lid="${c.listing_id}"><td>${c.ticker ? `<button class="btn sm rowtrade" data-tr="${c.listing_id}" title="Simulated order with virtual money">Trade</button>` : ""}<a href="#/c/${c.id}"><b>${esc(c.name)}</b></a>${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}</td>
         <td class="mono">${esc(c.ticker || "—")}<div class="tiny muted">${esc(c.exchange_code.split("-")[1].replace("NASDAQDUBAI", "Nasdaq Dubai"))}${c.segment && /SME/.test(c.segment) ? " · SMEs" : ""}</div>${c.listing_status && c.listing_status !== "listed" ? `<span class="tag warn" title="${esc(c.status_note || "")}">${esc(c.listing_status)}</span>` : ""}</td><td class="small hide-sm">${esc(c.sector || "")}</td>
         <td class="n pxcell" title="${esc(tip)}">${px}</td><td class="n chgcell">${ch}</td>
         <td class="n hide-sm">${c.facts ? `<span class="tag teal" title="latest period ${esc(c.fin_latest || "")}">${c.facts} figures · to ${esc((c.fin_latest || "").slice(0, 7))}</span>` : c.filings ? `<span class="tag warn">${c.filings} filings located</span>` : '<span class="na">Financials not yet extracted</span>'}</td></tr>`; };
@@ -876,7 +876,8 @@
       const all = total ?? (filtered() ? null : lastTotal);
       $("#dircount").textContent = `${filtered() ? (all != null ? `Showing ${lastTotal.toLocaleString()} of ${all.toLocaleString()} companies` : `Showing ${lastTotal.toLocaleString()} companies`) : `${lastTotal.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
     };
-    const bindRows = () => $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A") location.hash = "#/c/" + tr.dataset.c; });
+    const bindRows = () => { $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A" && !e.target.closest("button")) location.hash = "#/c/" + tr.dataset.c; });
+      $$("#dirbody [data-tr]").forEach(b => b.onclick = (e) => { e.stopPropagation(); openTicket(+b.dataset.tr); }); };
     const emptyRow = (html) => `<tr class="emptyrow"><td colspan="6"><div class="empty" style="padding:28px 12px">${html}</div></td></tr>`;
     const load = async (reset, keep) => {
       const seq = ++dirSeq, key = dirKey();
@@ -1101,7 +1102,8 @@
         <div class="co-desc">${desc ? esc(desc.length > 520 ? desc.slice(0, 520).replace(/\s\S*$/, "") + "…" : desc) + (ds ? ` <span class="src">- ${esc(ds.provider === "manual" ? "saved analysis (hand-written)" : ds.label)}${ds.url ? `, <a href="${esc(ds.url)}" target="_blank" rel="noopener">source</a>` : ""}</span>` : "") : `<span class="muted">No business description stored yet.</span>`}</div>
         ${iss.website ? `<div class="small" style="margin-top:6px"><a href="${esc(iss.website.startsWith("http") ? iss.website : "https://" + iss.website)}" target="_blank" rel="noopener">${esc(iss.website)} ↗</a>${iss.employees ? ` · ${iss.employees.toLocaleString()} employees` : ""}${iss.founded ? ` · founded ${esc(iss.founded)}` : ""}</div>` : ""}</div>
       <div class="pricebox">${pxBlock}${rej}
-        <div class="actions"><button class="btn ghost sm" id="pxbtn" ${l && l.ticker ? "" : "disabled"} title="Refresh this company's price now (prices also refresh automatically)">Refresh price</button>
+        <div class="simhold" id="simhold"></div>
+        <div class="actions"><button class="btn sm" id="tradebtn" ${l && l.ticker ? "" : "disabled"} title="Simulated order with virtual money">Trade</button><button class="btn ghost sm" id="pxbtn" ${l && l.ticker ? "" : "disabled"} title="Refresh this company's price now (prices also refresh automatically)">Refresh price</button>
           <button class="btn primary" id="xbtn" title="Statements, filings, company profile and leadership${iss.market === "EG" ? ", plus research cross-checks from trusted Arabic and English sources" : ""}. Prices are refreshed separately.">${running ? '<span class="spin"></span> Extraction running - view progress' : "Extract Financials"}</button>
           <button class="btn" id="cmpadd">${cmp.has(id) ? "✓ In comparison" : "+ Compare"}</button></div>
         <div class="xscope small" title="What Extract Financials should read: the latest annual and interim reports, or every annual and interim report in a range of years">
@@ -1138,6 +1140,8 @@
     window.__openData = (sec) => { tab("data"); if (sec) setTimeout(() => { const el = document.getElementById(sec); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); };
     const DATA_SECS = ["covsec", "covsec-s", "statussec", "filings", "runs", "researchsec", "repsrc", "srcs"];
     if (params.tab === "data" || DATA_SECS.includes(params.sec)) tab("data");
+    $("#tradebtn").onclick = () => openTicket(l.id);
+    sapi(`/ticket/${l.id}`).then(t => { const h = $("#simhold"); if (h && t.position && Number(t.position.qty) > 0) h.innerHTML = `<a href="#/sim/p/${l.id}">You hold ${Number(t.position.qty).toLocaleString()} shares in the simulation ›</a>`; }).catch(() => { });
     $("#pxbtn").onclick = async () => {
       const b = $("#pxbtn"); b.disabled = true; b.innerHTML = '<span class="spin dark"></span> Refreshing…';
       try { const r = await api(`/company/${id}/prices/refresh`, { method: "POST" });
@@ -1481,13 +1485,315 @@
   }
 
   // ------------------------------------------------------------------ router
+  // ------------------------------------------------------------------ investment simulation (virtual money)
+  // Dashboard (#/sim), holding view (#/sim/p/<listing id>) and the order ticket (drawer, opened from company pages,
+  // directory rows, the watchlist and holdings). Every number comes from /api/sim (app/sim.py); amounts arrive as
+  // exact decimal text and are only formatted here.
+  const SIMC = { EGP: "Egypt", SAR: "Saudi Arabia", AED: "UAE", USD: "USA" };
+  const simCache = {};
+  const sapi = async (p, body) => {
+    const r = await fetch("/api/sim" + p, body !== undefined ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || `${r.status} ${p}`);
+    return d;
+  };
+  const num = (v) => v == null ? null : Number(v);
+  const money = (v, c, d = 2) => v == null ? "—" : `${c ? c + " " : ""}${fmt.n(num(v), d)}`;
+  const signed = (v, c) => v == null ? "—" : `<span class="${fmt.cls(num(v))}">${num(v) > 0 ? "+" : num(v) < 0 ? "−" : ""}${c ? c + " " : ""}${fmt.n(Math.abs(num(v)))}</span>`;
+  const pctS = (v) => v == null ? "—" : `<span class="${fmt.cls(num(v))}">${fmt.pct(num(v))}</span>`;
+  const qtyS = (v) => v == null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 });
+  const qstateTag = (q) => q && q.state ? `<span class="tag ${({ live: "ok", delayed: "ok", session_close: "teal", previous_close: "warn", stale: "bad", unavailable: "bad" })[q.state.state] || ""}" title="${esc(q.state.detail)}">${esc(q.state.label)}</span>` : "";
+  const ORDST = { pending: ["waiting", "copper"], filled: ["filled", "ok"], cancelled: ["cancelled", ""], rejected: ["rejected", "bad"], expired: ["expired", "warn"] };
+  const orderDesc = (o) => `${o.side === "buy" ? "Buy" : "Sell"} ${qtyS(o.qty)} · ${o.type === "market" ? "market" : o.type === "limit" ? "limit " + fmt.n(num(o.limit_price), 2) : "stop " + fmt.n(num(o.stop_price), 2)} · ${o.tif === "day" ? `day (${fmt.date(o.session_date)})` : "good till cancelled"}`;
+  const SIMHELP = `<details class="simhelp"><summary>How the simulation works</summary><div class="small">
+      <p><b>Virtual money, simulated fills.</b> No order leaves this application. Orders are filled from the price service's stored observations: an order can only be filled by a price observed <i>after</i> you submitted it, for the same listing and in its trading currency. Each fill records the observation, its time, source and the rule applied.</p>
+      <p><b>Delayed and end-of-day data.</b> Egyptian main-market prices are the EGX market watch, about 15 minutes behind; a market order placed while EGX is open fills at the first observation made after submission (usually 15–20 minutes later). Listings priced only from end-of-day sources fill at the close of the session they execute in (<i>end-of-day simulation</i>). Daily highs and lows are never used, because the order in which prices traded is unknown.</p>
+      <p><b>Order types.</b> Market: first eligible observation. Limit: a buy fills only at or below its limit, a sell at or above, at the observed price. Stop: triggers when an observation reaches the stop and fills at that observation's price, so a gap through the stop fills at the gapped price. Day orders live for one session (today's if submitted before the close, otherwise the next); good-till-cancelled orders for 90 days. With the market closed, orders wait for the next session's first eligible observation.</p>
+      <p><b>Assumptions.</b> Whole shares; full fills (no partial fills, liquidity assumed); no bid/ask spread (the sources publish none); fees and slippage are simulation assumptions you can change in Settings, not a brokerage schedule. Market and stop buys reserve 5% above the reference price until they fill.</p>
+      <p><b>Cost basis.</b> Average cost: buy fees are added to cost; a sale removes cost in proportion to the shares sold, and realized gain = proceeds after fees − removed cost.</p>
+      <p><b>Contributions.</b> Monthly virtual top-ups are credited at 00:00 Riyadh time (UTC+3) on the chosen day; a day beyond a month's end uses its last day. Each month is credited once, also after the app was closed. Contributions are never counted as investment gains.</p>
+      <p><b>Returns.</b> Investment gain = net worth − net contributions, both converted at the same current FX rates. Return % uses the Modified Dietz method: gain ÷ contributions weighted by the share of the period they were invested.</p>
+      <p><b>Corporate actions (first version).</b> Whole-number splits from the stored price history are applied to shares held before the split date (cost unchanged, open orders adjusted); cash dividends are credited on the ex-date for shares held before it (the payment date is not available). Other actions are listed for review and not applied.</p>
+      <p><b>Scope.</b> This desk is a single-user local application: the simulation runs in one named local profile (“Local simulation”) stored in this installation's database.</p></div></details>`;
+
+  // ---- order ticket
+  async function openTicket(lid, preset) {
+    preset = preset || {};
+    drawer.open('<div class="kicker">Simulated order</div><h3>Order ticket</h3>', '<div class="skel" style="width:60%;height:20px"></div><div class="skel" style="width:90%;margin-top:12px"></div><div class="skel" style="width:70%;margin-top:8px"></div>');
+    let t;
+    try { t = await sapi(`/ticket/${lid}`); } catch (e) { $("#drawer-body").innerHTML = `<div class="loadfail">Order ticket could not be loaded: ${esc(e.message)}</div>`; return; }
+    const L = t.listing, q = t.quote, key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+    const st = { side: preset.side || "buy", type: "market", tif: "day", qty: preset.qty || "", limit: "", stop: "" };
+    $("#drawer-title").innerHTML = `<div class="kicker">Simulated order · virtual money</div><h3>${esc(L.issuer_name)}</h3><div class="small muted">${esc(L.ticker || "")} · ${esc(L.exchange_name || L.exchange_code)} · trades in ${esc(L.currency)}</div>`;
+    if (!t.supported) { $("#drawer-body").innerHTML = `<div class="note">This listing trades in ${esc(L.currency)}, which has no simulation wallet.</div>`; return; }
+    const held = t.position ? num(t.position.qty) : 0, sellable = t.position ? num(t.position.qty) - num(t.position.reserved_qty) : 0;
+    let pv = null, pT;
+    const body = () => ({ listing_id: L.id, side: st.side, qty: st.qty, type: st.type, tif: st.tif, limit_price: st.limit, stop_price: st.stop, client_key: key });
+    const form = () => {
+      $("#drawer-body").innerHTML = `
+        <div class="tq">${q ? `<div class="tq-px num">${fmt.n(q.price, decimalsFor(q.price))} <small>${esc(L.currency)}</small></div>
+          <div class="small">${qstateTag(q)} ${q.obs_inferred ? `session ${fmt.date(q.trade_date)} (date only)` : `observed ${esc(fmt.when(q.obs_time, TZ[L.market]))}`}</div>
+          <div class="tiny muted">${esc(q.quote_type || "")} · ${q.source_url ? `<a href="${esc(q.source_url)}" target="_blank" rel="noopener">${esc(q.provider)}</a>` : esc(q.provider)} · ${esc(t.policy.mode)}</div>` : '<div class="muted">No price observation stored yet - a limit order can still be placed.</div>'}
+          <button class="btn sm ghost tq-watch" id="tkwatch" aria-pressed="${t.watching}">${t.watching ? "★ Watching" : "☆ Watch"}</button></div>
+        <div class="tk-row"><span class="tk-l">Side</span><div class="seg" id="tkside"><button data-v="buy">Buy</button><button data-v="sell" ${held ? "" : "disabled title='You hold no shares of this listing'"}>Sell</button></div></div>
+        <div class="tk-row"><label class="tk-l" for="tkqty">Quantity</label><div><input id="tkqty" class="tk-in" inputmode="numeric" value="${esc(st.qty)}" placeholder="shares" autocomplete="off">
+          <span class="tiny muted" id="tkqtyhelp">${st.side === "sell" ? `${qtyS(sellable)} sellable of ${qtyS(held)} held ${sellable !== Math.floor(sellable) ? '· <button class="linkbtn" id="tkall">sell all</button>' : sellable ? '· <button class="linkbtn" id="tkall">sell all</button>' : ""}` : "whole shares"}</span></div></div>
+        <div class="tk-row"><span class="tk-l">Order type</span><div class="seg" id="tktype"><button data-v="market">Market</button><button data-v="limit">Limit</button><button data-v="stop">Stop</button></div></div>
+        <div class="tk-row" id="tkpxrow" ${st.type === "market" ? "hidden" : ""}><label class="tk-l" for="tkpx">${st.type === "stop" ? "Stop price" : "Limit price"}</label><div><input id="tkpx" class="tk-in" inputmode="decimal" value="${esc(st.type === "stop" ? st.stop : st.limit)}" placeholder="${esc(L.currency)}">
+          <span class="tiny muted">${st.type === "limit" ? (st.side === "buy" ? "fills only at or below this price" : "fills only at or above this price") : (st.side === "buy" ? "buys at the first observed price at or above the stop" : "sells at the first observed price at or below the stop")}</span></div></div>
+        <div class="tk-row"><span class="tk-l">Validity</span><div class="seg" id="tktif"><button data-v="day">Day</button><button data-v="gtc">Good till cancelled</button></div></div>
+        <div class="tk-est" id="tkest" aria-live="polite"><div class="muted small">Enter a quantity to see the estimate.</div></div>
+        <div class="tiny muted" style="margin:10px 0">${esc(t.policy.text)}</div>
+        <div class="row" style="gap:8px"><button class="btn primary" id="tkrev" disabled>Review order</button><button class="btn ghost" id="tkcancel">Close</button></div>`;
+      $$("#tkside button").forEach(b => { b.classList.toggle("on", b.dataset.v === st.side); b.onclick = () => { if (b.disabled) return; st.side = b.dataset.v; form(); estimate(); }; });
+      $$("#tktype button").forEach(b => { b.classList.toggle("on", b.dataset.v === st.type); b.onclick = () => { st.type = b.dataset.v; form(); estimate(); }; });
+      $$("#tktif button").forEach(b => { b.classList.toggle("on", b.dataset.v === st.tif); b.onclick = () => { st.tif = b.dataset.v; form(); estimate(); }; });
+      $("#tkqty").oninput = (e) => { st.qty = e.target.value.trim(); estimate(); };
+      if ($("#tkpx")) $("#tkpx").oninput = (e) => { if (st.type === "stop") st.stop = e.target.value.trim(); else st.limit = e.target.value.trim(); estimate(); };
+      if ($("#tkall")) $("#tkall").onclick = () => { st.qty = String(sellable); form(); estimate(); };
+      $("#tkcancel").onclick = () => drawer.close();
+      $("#tkwatch").onclick = async () => { t.watching = !t.watching; await sapi(`/watch/${L.id}`, { on: t.watching }); $("#tkwatch").textContent = t.watching ? "★ Watching" : "☆ Watch"; $("#tkwatch").setAttribute("aria-pressed", t.watching); };
+      $("#tkrev").onclick = () => review();
+      paintEst();
+    };
+    const paintEst = () => {
+      const e = $("#tkest"), b = $("#tkrev"); if (!e) return;
+      if (!pv) { b.disabled = true; return; }
+      if (pv.error) { e.innerHTML = `<div class="tk-problem">${esc(pv.error)}</div>`; b.disabled = true; return; }
+      const buy = pv.side === "buy";
+      e.innerHTML = `<dl class="tk-dl"><dt>Estimated value</dt><dd class="num">${money(pv.gross, pv.listing.currency)}<span class="tiny muted"> at ${fmt.n(num(pv.est_price), 4)}${pv.type === "market" ? " (latest price)" : ""}</span></dd>
+          <dt>Fee <span class="tiny muted">simulation assumption ${esc(pv.fee_rule ? pv.fee_rule.pct + "%" : "")}</span></dt><dd class="num">${money(pv.fee, pv.listing.currency)}</dd>
+          <dt>${buy ? "Estimated cost" : "Estimated proceeds"}</dt><dd class="num"><b>${money(pv.total, pv.listing.currency)}</b></dd>
+          ${buy ? `<dt>Reserved now</dt><dd class="num">${money(pv.reserve, pv.listing.currency)}</dd><dt>Available ${esc(pv.listing.currency)}</dt><dd class="num">${money(pv.available, pv.listing.currency)}</dd>`
+                : `<dt>Sellable shares</dt><dd class="num">${qtyS(pv.sellable)}</dd>`}</dl>
+        ${pv.problems.map(p => `<div class="tk-problem">${esc(p)}</div>`).join("")}
+        ${(pv.fx_options || []).length ? `<div class="tk-fx"><div class="small"><b>Top up ${esc(pv.listing.currency)} with a simulated conversion</b></div>${pv.fx_options.map(o => `<button class="btn sm" data-fx='${esc(JSON.stringify({ from: o.from, to: o.to, to_amount: o.to_amount }))}'>Convert ${money(o.from_amount, o.from)} → ${money(o.to_amount, o.to)}</button><div class="tiny muted">rate ${esc(o.rate)} ${esc(o.to)} per ${esc(o.from)} (mid ${esc(o.mid)}, ${esc(o.spread_pct)}% spread assumption) · ${o.sources.map(x => `${esc(x.provider)} ${esc(String(x.obs_time || "").slice(0, 16))}`).join(", ")}</div>`).join("")}</div>` : ""}
+        ${pv.note ? `<div class="tiny" style="color:var(--warn);margin-top:6px">${esc(pv.note)}</div>` : ""}`;
+      b.disabled = !!pv.problems.length;
+      $$("[data-fx]", e).forEach(x => x.onclick = async () => { x.disabled = true; try { await sapi("/fx", { ...JSON.parse(x.dataset.fx), client_key: key + ":fx:" + x.dataset.fx.length }); estimate(true); } catch (er) { alert(er.message); x.disabled = false; } });
+    };
+    const estimate = (now) => {
+      clearTimeout(pT);
+      if (!st.qty) { pv = null; const e = $("#tkest"); if (e) e.innerHTML = '<div class="muted small">Enter a quantity to see the estimate.</div>'; paintEst(); return; }
+      pT = setTimeout(async () => { try { pv = await sapi("/orders/preview", body()); } catch (e) { pv = { error: e.message }; } paintEst(); }, now ? 0 : 220);
+    };
+    const review = () => {
+      const buy = pv.side === "buy", c = pv.listing.currency;
+      $("#drawer-body").innerHTML = `<div class="tk-review"><div class="kicker">Review your simulated order</div>
+          <h3 style="margin:6px 0 2px">${buy ? "Buy" : "Sell"} ${qtyS(pv.qty)} ${esc(pv.listing.ticker)} ${pv.type === "market" ? "at market" : pv.type === "limit" ? `limit ${fmt.n(num(pv.limit_price), 4)}` : `stop ${fmt.n(num(pv.stop_price), 4)}`}</h3>
+          <div class="small muted">${esc(pv.listing.name)} · ${esc(pv.listing.exchange_name || pv.listing.exchange)} · ${pv.tif === "day" ? `day order for the session of ${fmt.date(pv.session_date)}` : "good till cancelled (up to 90 days)"}</div>
+          <dl class="tk-dl" style="margin-top:12px"><dt>Estimated ${buy ? "cost" : "proceeds"}</dt><dd class="num"><b>${money(pv.total, c)}</b></dd><dt>Fee (assumption)</dt><dd class="num">${money(pv.fee, c)}</dd>
+            ${buy ? `<dt>${esc(c)} wallet now</dt><dd class="num">${money(pv.cash, c)} cash · ${money(pv.available, c)} available</dd><dt>After submitting</dt><dd class="num">${money(num(pv.available) - num(pv.reserve), c)} available · ${money(num(pv.reserved) + num(pv.reserve), c)} reserved</dd>`
+                  : `<dt>Shares</dt><dd class="num">${qtyS(pv.sellable)} sellable → ${qtyS(num(pv.sellable) - num(pv.qty))} after this order</dd>`}</dl>
+          <div class="note small" style="margin-top:10px">${esc(pv.policy.text)} ${pv.type === "market" ? "The final price can differ from the estimate." : ""}</div>
+          <div class="row" style="gap:8px;margin-top:14px"><button class="btn primary" id="tksubmit">Submit simulated order</button><button class="btn ghost" id="tkback">Back</button></div></div>`;
+      $("#tkback").onclick = () => { form(); estimate(true); };
+      $("#tksubmit").onclick = async () => {
+        const b = $("#tksubmit"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Submitting…';
+        let o; try { o = await sapi("/orders", body()); } catch (e) { b.disabled = false; b.textContent = "Submit simulated order"; alert(e.message); return; }
+        Object.keys(simCache).forEach(k => delete simCache[k]);
+        $("#drawer-body").innerHTML = `<div class="tk-done"><div class="tk-done-ic ${o.status === "rejected" ? "bad" : ""}" aria-hidden="true">${o.status === "rejected" ? "!" : "✓"}</div>
+            <h3>${o.status === "pending" ? "Order placed - waiting for an eligible price" : o.status === "rejected" ? "Order rejected" : "Order " + esc(o.status)}</h3>
+            <div class="small">${esc(orderDesc(o))} ${esc(o.ticker || "")}${o.duplicate ? " · already submitted (this ticket was sent before)" : ""}</div>
+            ${o.reason ? `<div class="tk-problem">${esc(o.reason)}</div>` : ""}
+            <div class="small muted" style="margin-top:8px">${o.status === "pending" ? "It fills on the first price observed after now that meets its conditions; the portfolio updates in the background." : ""}</div>
+            <div class="row" style="gap:8px;margin-top:14px"><a class="btn primary" href="#/sim/p/${L.id}" id="tkgo">View position &amp; orders</a><a class="btn ghost" href="#/sim">Portfolio</a></div></div>`;
+        $$("#drawer-body a").forEach(a => a.addEventListener("click", () => drawer.close()));
+      };
+    };
+    form();
+    if (st.qty) estimate(true);
+  }
+
+  // ---- dashboard
+  async function viewSim(params) {
+    const rc = params.ccy || localStorage.getItem("sim.ccy") || "";
+    const cached = simCache["sum:" + rc];
+    view.innerHTML = `<div id="simroot" class="sim">${cached ? "" : simSkeleton()}</div>`;
+    const root = $("#simroot");
+    const paint = (d, h, act, wl) => { if (!document.body.contains(root)) return; root.innerHTML = simDash(d, h, act, wl); bindDash(d); };
+    if (cached) paint(...cached);
+    try {
+      const [d, h, act, wl] = await Promise.all([sapi(`/summary${rc ? "?ccy=" + rc : ""}`), sapi(`/history${rc ? "?ccy=" + rc : ""}`), sapi("/activity?limit=30"), sapi("/watchlist")]);
+      simCache["sum:" + rc] = [d, h, act, wl];
+      paint(d, h, act, wl);
+    } catch (e) {
+      if (!cached) root.innerHTML = `<div class="loadfail">The simulation could not be loaded: ${esc(e.message)} <button class="btn sm" onclick="location.reload()">Retry</button></div>`;
+      else root.insertAdjacentHTML("afterbegin", `<div class="stalenote">Couldn't refresh - showing the last loaded view.</div>`);
+    }
+    page.every(async () => { try { const k = rc; const [d, h, act, wl] = await Promise.all([sapi(`/summary${k ? "?ccy=" + k : ""}`), sapi(`/history${k ? "?ccy=" + k : ""}`), sapi("/activity?limit=30"), sapi("/watchlist")]); simCache["sum:" + k] = [d, h, act, wl]; if (!document.querySelector("#simroot :focus")) paint(d, h, act, wl); } catch { } }, 30000);
+  }
+  const simSkeleton = () => `<div class="simhero"><div>${SK("140px", 12)}${SK("280px", 46, "margin-top:12px")}${SK("220px", 12, "margin-top:10px")}</div><div class="simsplit">${SK("100%", 14)}${SK("100%", 10, "margin-top:14px")}${SK("70%", 12, "margin-top:12px")}</div></div>
+      <div class="walletrow">${Array.from({ length: 4 }, () => `<div class="card wallet" aria-hidden="true">${SK("50%", 12)}${SK("70%", 24, "margin-top:10px")}${SK("90%", 10, "margin-top:12px")}${SK("60%", 10, "margin-top:6px")}</div>`).join("")}</div>
+      <div class="card" style="margin-top:18px;padding:14px" aria-busy="true">${SK("160px", 16)}<table class="tbl" style="margin-top:10px"><tbody>${skRows(4)}</tbody></table></div>`;
+
+  function simDash(d, h, act, wl) {
+    const rc = d.reporting_currency, nw = num(d.net_worth), ct = num(d.contributions), g = num(d.investment_gain);
+    const hold = d.holdings.filter(x => x.open), closed = d.holdings.filter(x => !x.open);
+    const split = Math.max(0, Math.min(100, ct / Math.max(nw, ct, 1) * 100));
+    const ALLOC = { market: "Market", currency: "Currency", sector: "Sector", company: "Company" };
+    const totA = (rows) => rows.reduce((a, r) => a + num(r[1]), 0) || 1;
+    return `${d.limitations.length ? `<div class="simlimit" role="status"><b>Valuation limits</b> ${d.limitations.map(esc).join(" · ")}</div>` : ""}
+      <section class="simhero">
+        <div><div class="kicker">Simulation · virtual money · ${esc(d.profile.name)}</div>
+          <div class="simnw"><span class="num">${fmt.n(nw)}</span><small>${esc(rc)}</small></div>
+          <div class="small muted">Net worth: cash ${money(d.cash, rc)} + holdings ${money(d.holdings_value, rc)} · valued ${esc(fmt.when(d.valued_at))}</div>
+          <div class="seg" id="simrc" role="group" aria-label="Reporting currency" style="margin-top:10px">${["EGP", "SAR", "AED", "USD"].map(c => `<button data-c="${c}" class="${c === rc ? "on" : ""}">${c}</button>`).join("")}</div>
+          <div class="tiny muted" style="margin-top:6px" title="${esc(Object.entries(d.fx).filter(([c]) => c !== "USD").map(([c, f]) => f ? `${c}: ${f.rate_per_usd} per USD · ${f.provider} ${f.rate_type} · ${f.obs_time}` : `${c}: no rate`).join("\n"))}">FX basis: ${Object.entries(d.fx).filter(([c]) => c !== "USD").map(([c, f]) => f ? `${c} ${f.rate_per_usd}/USD (${esc(f.provider)}, ${esc(String(f.obs_time).slice(0, 10))})` : `${c} no rate`).join(" · ")}</div></div>
+        <div class="simsplit">
+          <div class="row between small"><span>Contributed <b class="num">${money(d.contributions, rc)}</b></span><span>Investment gain ${signed(d.investment_gain, rc)}</span></div>
+          <div class="splitbar" role="img" aria-label="Contributions ${fmt.n(ct)} and investment gain ${fmt.n(g)} ${rc}"><i style="width:${split}%"></i>${g > 0 ? `<b style="width:${100 - split}%"></b>` : ""}</div>
+          <div class="simkpis"><div><div class="t">Return since start</div><div class="v">${d.performance ? pctS(d.performance.return_pct) : "—"}</div><div class="tiny muted">Modified Dietz, contribution-aware</div></div>
+            <div><div class="t">Unrealized</div><div class="v">${signed(d.unrealized, rc)}</div></div><div><div class="t">Realized + dividends</div><div class="v">${signed(d.realized, rc)}</div></div></div>
+          <div class="tiny muted">Contributions (starting balances and monthly top-ups) are money you added, not returns.</div></div>
+      </section>
+      <section class="walletrow" aria-label="Wallets">${d.wallets.map(w => { const c = d.contributions_plan.find(x => x.currency === w.currency) || {}; return `<div class="card wallet"><div class="row between"><div class="kicker">${esc(SIMC[w.currency])} wallet</div><span class="tag">${esc(w.currency)}</span></div>
+          <div class="wv num">${fmt.n(num(w.cash))}</div>
+          <div class="tiny"><span class="muted">available</span> ${fmt.n(num(w.available))} · <span class="muted">reserved for orders</span> ${fmt.n(num(w.reserved))}</div>
+          <div class="tiny muted" style="margin-top:6px">${c.enabled && num(c.amount) > 0 ? `Top-up ${fmt.n(num(c.amount))} on day ${c.day} · next ${c.next ? fmt.date(c.next) : "—"}` : "No monthly top-up"}${num(c.credited) ? ` · ${fmt.n(num(c.credited))} credited so far` : ""}</div>
+          <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm ghost" data-contrib="${w.currency}">Monthly top-up</button><button class="btn sm ghost" data-convert="${w.currency}">Convert</button></div></div>`; }).join("")}</section>
+      <section class="section"><div class="sh"><h2>What I own</h2><span class="small muted">${hold.length} position${hold.length === 1 ? "" : "s"} · cost basis by average cost</span></div>
+        ${hold.length ? `<div class="card" style="overflow:auto"><table class="tbl simtbl"><thead><tr><th>Company</th><th class="n">Shares</th><th class="n">Avg cost</th><th class="n">Price</th><th class="n">Value</th><th class="n">Unrealized</th><th class="n">Weight</th><th></th></tr></thead><tbody>
+          ${hold.map(x => `<tr class="click" data-pos="${x.listing_id}"><td><a href="#/sim/p/${x.listing_id}"><b>${esc(x.name)}</b></a><div class="tiny muted">${esc(x.ticker)} · ${esc(x.exchange_short || x.exchange_code)} · ${esc(x.currency)}</div></td>
+            <td class="n num">${qtyS(x.qty)}${num(x.reserved_qty) ? `<div class="tiny muted">${qtyS(x.reserved_qty)} in sell orders</div>` : ""}</td><td class="n num">${fmt.n(num(x.avg_cost), 4)}</td>
+            <td class="n num">${x.price != null ? fmt.n(num(x.price), decimalsFor(num(x.price))) : "—"}<div class="tiny">${x.quote ? qstateTag(x.quote) : '<span class="tag bad">no price</span>'}</div></td>
+            <td class="n num">${x.value != null ? money(x.value, x.currency) : '<span class="na">not valued</span>'}</td><td class="n num">${signed(x.unrealized)}<div class="tiny">${pctS(x.unrealized_pct)}</div></td>
+            <td class="n num">${x.weight_pct != null ? x.weight_pct + "%" : "—"}</td><td class="n"><button class="btn sm" data-trade="${x.listing_id}">Trade</button></td></tr>`).join("")}</tbody></table></div>`
+          : `<div class="empty simempty"><b>No holdings yet.</b> Pick a market, open a company and press <b>Trade</b> - or use Trade on any row of a market directory. Your starting balances are ready.<div class="row" style="gap:8px;justify-content:center;margin-top:10px">${["EG", "SA", "AE", "US"].map(m => `<a class="btn sm" href="#/m/${m}">${MKT[m]}</a>`).join("")}</div></div>`}
+        ${closed.length ? `<div class="tiny muted" style="margin-top:6px">Closed positions: ${closed.map(x => `<a href="#/sim/p/${x.listing_id}">${esc(x.ticker)}</a> (realized ${signed(x.realized, x.currency)})`).join(" · ")}</div>` : ""}</section>
+      <section class="section"><div class="sh"><h2>Orders waiting</h2><span class="small muted">filled only by prices observed after submission</span></div>
+        ${d.open_orders.length ? `<div class="card"><table class="tbl"><tbody>${d.open_orders.map(o => `<tr><td><a href="#/sim/p/${o.listing_id}"><b>${esc(o.ticker)}</b></a> <span class="small">${esc(orderDesc(o))}</span><div class="tiny muted">placed ${esc(fmt.when(o.created_at))} · reserved ${o.side === "buy" ? money(o.reserved_cash, o.currency) : qtyS(o.qty) + " shares"}</div></td><td class="n"><button class="btn sm ghost" data-cancel="${o.id}">Cancel</button></td></tr>`).join("")}</tbody></table></div>` : '<div class="empty small">No orders waiting.</div>'}</section>
+      <div class="layout2 section"><div><div class="sh"><h2>Portfolio value</h2><span class="small muted">recorded simulation history · ${esc(rc)} at current FX</span></div><div class="card card-b"><div id="simchart"></div></div></div>
+        <div><div class="sh"><h2>Allocation</h2></div><div class="seg" id="simalloc" style="margin-bottom:8px">${Object.entries(ALLOC).map(([k, v], i) => `<button data-a="${k}" class="${i === 0 ? "on" : ""}">${v}</button>`).join("")}</div><div id="simallocb"></div>
+          ${d.concentration ? `<div class="conc ${d.concentration.level}"><b>Concentration: ${esc(d.concentration.level)}</b> <span class="small">largest position ${esc(d.concentration.top)} is ${d.concentration.top_pct_net_worth}% of net worth${d.concentration.effective_positions ? ` · ${d.concentration.positions} positions behave like ${d.concentration.effective_positions} equal ones` : ""}</span></div>` : ""}</div></div>
+      <div class="layout2 section"><div><div class="sh"><h2>Recent activity</h2></div><ol class="timeline">${act.map(a => `<li class="tl-${esc(a.kind)}"><span class="tl-when">${esc(fmt.when(a.at))}</span><span class="tl-what">${esc(a.text || a.kind)}${a.amount && num(a.amount) ? ` <b class="num ${fmt.cls(num(a.amount))}">${num(a.amount) > 0 ? "+" : ""}${fmt.n(num(a.amount))} ${esc(a.currency)}</b>` : ""}${a.effective_date && a.kind === "contribution" ? ` <span class="tiny muted">scheduled ${esc(a.effective_date)}</span>` : ""}</span></li>`).join("") || '<li class="muted small">Nothing yet.</li>'}</ol>
+          <div class="sh" style="margin-top:18px"><h2>News at companies you hold</h2></div>${d.holdings_news.length ? `<ul class="newsmini">${d.holdings_news.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a><div class="tiny muted">${esc(n.ticker || "")} · ${esc(n.publisher)} · ${n.published_at ? esc(fmt.when(n.published_at)) : ""} · ${esc(n.kind)}</div></li>`).join("")}</ul>` : '<div class="empty small">No stored news or announcements for your holdings yet.</div>'}</div>
+        <div><div class="sh"><h2>Watchlist</h2><span class="small muted">add from any order ticket</span></div>${wl.length ? `<table class="tbl"><tbody>${wl.map(w => `<tr><td><a href="#/c/${esc(w.issuer_id)}"><b>${esc(w.ticker)}</b></a><div class="tiny muted">${esc(w.name)}</div></td><td class="n num">${w.quote ? fmt.n(w.quote.price, decimalsFor(w.quote.price)) + " " + esc(w.currency) : "—"}<div class="tiny">${w.quote && w.quote.change_pct != null ? pctS(w.quote.change_pct) : ""}</div></td><td class="n"><button class="btn sm" data-trade="${w.listing_id}">Trade</button></td></tr>`).join("")}</tbody></table>` : '<div class="empty small">Your watchlist is empty. Use ☆ Watch in an order ticket.</div>'}
+          ${d.corporate_actions.length ? `<div class="sh" style="margin-top:18px"><h2>Corporate actions</h2></div><ul class="newsmini">${d.corporate_actions.map(c => `<li><b>${esc(c.ticker)}</b> ${esc(c.kind)} ${esc(c.d)} · <span class="tag ${c.status === "applied" ? "ok" : c.status === "needs review" ? "warn" : ""}">${esc(c.status)}</span></li>`).join("")}</ul>` : ""}</div></div>
+      <section class="section simfoot"><details><summary>Ledger - every cash movement</summary><div id="simledger"><div class="skel" style="width:40%"></div></div></details>
+        <details id="simsettings"><summary>Settings - reporting currency, fee, slippage and FX assumptions</summary><div class="simset">${Object.entries(d.settings.fees).map(([m, f]) => `<label>${esc(MKT[m] || m)} fee % <input data-fee="${m}" value="${esc(f.pct)}" inputmode="decimal"></label><label>min <input data-feemin="${m}" value="${esc(f.min)}" inputmode="decimal"></label>`).join("")}
+          <label>Slippage (bps) <input id="setslip" value="${esc(d.settings.slippage_bps)}" inputmode="decimal"></label><label>FX spread % <input id="setfx" value="${esc(d.settings.fx_spread_pct)}" inputmode="decimal"></label>
+          <button class="btn sm" id="setsave">Save assumptions</button><span class="tiny muted" id="setmsg">These are simulation assumptions, not a brokerage's fee schedule.</span></div></details>
+        ${SIMHELP}</section>`;
+  }
+
+  function bindDash(d) {
+    const rc = d.reporting_currency;
+    $$("#simrc button").forEach(b => b.onclick = () => { localStorage.setItem("sim.ccy", b.dataset.c); location.hash = "#/sim?ccy=" + b.dataset.c; });
+    $$("[data-trade]").forEach(b => b.onclick = (e) => { e.stopPropagation(); openTicket(+b.dataset.trade); });
+    $$("tr[data-pos]").forEach(tr => tr.onclick = (e) => { if (!e.target.closest("a,button")) location.hash = "#/sim/p/" + tr.dataset.pos; });
+    $$("[data-cancel]").forEach(b => b.onclick = async () => { b.disabled = true; try { await sapi(`/orders/${b.dataset.cancel}/cancel`, {}); Object.keys(simCache).forEach(k => delete simCache[k]); router(true); } catch (e) { alert(e.message); b.disabled = false; } });
+    $$("[data-contrib]").forEach(b => b.onclick = () => contribEditor(d, b.dataset.contrib));
+    $$("[data-convert]").forEach(b => b.onclick = () => convertEditor(d, b.dataset.convert));
+    const alloc = (k) => { const rows = d.allocation[k] || [], tot = rows.reduce((a, r) => a + num(r[1]), 0) || 1;
+      $("#simallocb").innerHTML = rows.length ? rows.slice(0, 10).map(r => `<div class="abar"><div class="row between small"><span>${esc(r[0])}</span><span class="num">${fmt.n(num(r[1]) / tot * 100, 1)}% · ${fmt.big(num(r[1]), rc)}</span></div><i style="width:${num(r[1]) / tot * 100}%"></i></div>`).join("") : '<div class="empty small">Nothing to allocate yet.</div>'; };
+    $$("#simalloc button").forEach(b => b.onclick = () => { $$("#simalloc button").forEach(x => x.classList.toggle("on", x === b)); alloc(b.dataset.a); });
+    alloc("market");
+    const h = (simCache["sum:" + (localStorage.getItem("sim.ccy") || "")] || [])[1];
+    sapi(`/history?ccy=${rc}`).then(hh => {
+      const pts = hh.points.map(p => [p.at.slice(0, 10), num(p.net_worth)]), cts = hh.points.map(p => [p.at.slice(0, 10), num(p.contributions)]);
+      const dedup = (a) => [...new Map(a.map(x => [x[0], x])).values()];
+      const el = $("#simchart"); if (!el) return;
+      if (dedup(pts).length < 2) { el.innerHTML = `<div class="empty small">History starts with the account (${esc(fmt.date(d.profile.created_at))}). A valuation is recorded daily and after every fill, deposit and conversion; the chart appears from the second day.</div>`; return; }
+      Charts.lineChart(el, [{ name: "Net worth", points: dedup(pts), color: "#15191F", width: 1.8 }, { name: "Contributed", points: dedup(cts), color: "#9A5B32", width: 1.2 }], { height: 240, area: false, fmt: v => fmt.n(v) + " " + rc, label: "Portfolio value history" });
+    }).catch(() => { });
+    const led = $("#simledger").closest("details");
+    led.addEventListener("toggle", async () => { if (!led.open || led.dataset.done) return; led.dataset.done = 1; const L = await sapi("/ledger");
+      $("#simledger").innerHTML = `<div style="max-height:420px;overflow:auto"><table class="tbl small"><thead><tr><th>When</th><th>Kind</th><th>Description</th><th class="n">Amount</th><th class="n">Balance</th></tr></thead><tbody>${L.map(r => `<tr><td class="tiny">${esc(fmt.when(r.at))}${r.effective_date !== r.at.slice(0, 10) ? `<div class="muted">for ${esc(r.effective_date)}</div>` : ""}</td><td><span class="tag">${esc(r.kind)}</span></td><td>${esc(r.note || "")}</td><td class="n num">${signed(r.amount, r.currency)}</td><td class="n num tiny">${fmt.n(num(r.balance_after))} ${esc(r.currency)}</td></tr>`).join("")}</tbody></table></div>`; });
+    $("#setsave").onclick = async () => {
+      const fees = {}; $$("[data-fee]").forEach(i => { fees[i.dataset.fee] = { pct: i.value, min: $(`[data-feemin="${i.dataset.fee}"]`).value }; });
+      try { await sapi("/settings", { fees, slippage_bps: $("#setslip").value, fx_spread_pct: $("#setfx").value }); $("#setmsg").textContent = "Saved. New estimates and fills use these assumptions."; } catch (e) { $("#setmsg").textContent = e.message; }
+    };
+  }
+
+  function contribEditor(d, ccy) {
+    const c = d.contributions_plan.find(x => x.currency === ccy) || { amount: "0", day: 1, enabled: 0 };
+    const today = new Date().toISOString().slice(0, 10);
+    drawer.open(`<div class="kicker">Simulation · ${esc(SIMC[ccy])} wallet</div><h3>Monthly virtual top-up</h3>`,
+      `<div class="small muted">A virtual contribution credited to the ${esc(ccy)} wallet every month. It is money you add - never counted as an investment gain. Changes apply to future contributions; months already credited stay as they are.</div>
+       <div class="simform"><label>Amount (${esc(ccy)}) <input id="ctamt" inputmode="decimal" value="${esc(num(c.amount) ? c.amount : "")}" placeholder="0"></label>
+       <label>Day of month <input id="ctday" type="number" min="1" max="31" value="${esc(c.day)}"></label>
+       <label>Start date <input id="ctstart" type="date" value="${esc(c.start_date && c.start_date > today ? c.start_date : today)}" min="${today}"></label>
+       <label class="chk"><input id="cten" type="checkbox" ${c.enabled ? "checked" : ""}> Enabled</label></div>
+       <div class="tiny muted">Credited at 00:00 Riyadh time (UTC+3). A day after the end of a month (e.g. 31 in February) uses the month's last day. If the app is closed, missed months are credited once when it starts again, dated to their scheduled day.</div>
+       <div class="row" style="gap:8px;margin-top:12px"><button class="btn primary" id="ctsave">Save top-up</button><span class="small" id="ctmsg"></span></div>`);
+    $("#ctsave").onclick = async () => {
+      try { const r = await sapi(`/contributions/${ccy}`, { amount: $("#ctamt").value || "0", day: $("#ctday").value, start_date: $("#ctstart").value, enabled: $("#cten").checked });
+        const x = r.find(y => y.currency === ccy); $("#ctmsg").textContent = x.next ? `Saved. Next contribution ${fmt.date(x.next)}.` : "Saved. No contribution scheduled.";
+        Object.keys(simCache).forEach(k => delete simCache[k]); if (location.hash.startsWith("#/sim")) router(true);
+      } catch (e) { $("#ctmsg").textContent = e.message; }
+    };
+  }
+
+  function convertEditor(d, ccy) {
+    const opts = ["EGP", "SAR", "AED", "USD"].filter(c => c !== ccy), key = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+    drawer.open(`<div class="kicker">Simulation · currency conversion</div><h3>Convert from ${esc(ccy)}</h3>`,
+      `<div class="small muted">A simulated conversion between your wallets at the stored mid rate minus the FX spread assumption (${esc(d.settings.fx_spread_pct)}%).</div>
+       <div class="simform"><label>To <select id="cvto">${opts.map(c => `<option>${c}</option>`).join("")}</select></label><label>Amount to spend (${esc(ccy)}) <input id="cvamt" inputmode="decimal" placeholder="0"></label></div>
+       <div id="cvq" class="small" aria-live="polite"></div><div class="row" style="gap:8px;margin-top:12px"><button class="btn primary" id="cvgo" disabled>Convert</button><span class="small" id="cvmsg"></span></div>`);
+    let qv = null, T;
+    const quote = () => { clearTimeout(T); T = setTimeout(async () => { const a = $("#cvamt").value.trim(); if (!a) { $("#cvq").innerHTML = ""; $("#cvgo").disabled = true; return; }
+      try { qv = await sapi(`/fx?frm=${ccy}&to=${$("#cvto").value}&from_amount=${encodeURIComponent(a)}`); $("#cvq").innerHTML = `You receive <b>${money(qv.to_amount, qv.to)}</b> · rate ${esc(qv.rate)} (mid ${esc(qv.mid)}) · ${qv.sources.map(x => `${esc(x.provider)} ${esc(x.rate_type)} ${esc(String(x.obs_time || "").slice(0, 16))}`).join(", ")}`; $("#cvgo").disabled = false; }
+      catch (e) { $("#cvq").textContent = e.message; $("#cvgo").disabled = true; } }, 200); };
+    $("#cvamt").oninput = quote; $("#cvto").onchange = quote;
+    $("#cvgo").onclick = async () => { $("#cvgo").disabled = true; try { await sapi("/fx", { from: ccy, to: $("#cvto").value, from_amount: $("#cvamt").value, client_key: key }); $("#cvmsg").textContent = "Converted."; Object.keys(simCache).forEach(k => delete simCache[k]); if (location.hash.startsWith("#/sim")) router(true); } catch (e) { $("#cvmsg").textContent = e.message; $("#cvgo").disabled = false; } };
+  }
+
+  // ---- holding view
+  async function viewSimPosition(lid) {
+    view.innerHTML = `<div class="sim" id="posroot">${SK("180px", 12)}${SK("360px", 34, "margin-top:12px")}<div class="poskpis">${Array.from({ length: 8 }, () => `<div>${SK("60%", 10)}${SK("80%", 20, "margin-top:8px")}</div>`).join("")}</div>${SK("100%", 260, "margin-top:18px")}</div>`;
+    let d; try { d = await sapi(`/position/${lid}`); } catch (e) { $("#posroot").innerHTML = `<div class="loadfail">Position could not be loaded: ${esc(e.message)}</div>`; return; }
+    const L = d.listing, p = d.position, c = L.currency, q = d.quote;
+    const k = (t, v, sub) => `<div><div class="t">${t}</div><div class="v num">${v}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div>`;
+    $("#posroot").innerHTML = `<div class="kicker"><a href="#/sim">Simulation</a> · position · virtual money</div>
+      <div class="poshead"><div><h1>${esc(L.issuer_name)}</h1><div class="co-ids"><span class="mono"><b>${esc(L.ticker || "")}</b></span><span class="sep">|</span><span>${esc(L.exchange_name || L.exchange_code)}</span><span class="sep">|</span><span>${esc(c)}</span>${L.sector ? `<span class="sep">|</span><span>${esc(L.sector)}</span>` : ""}</div>
+        <div class="small" style="margin-top:6px"><a href="#/c/${esc(L.issuer_id)}">Company page &amp; financials ›</a> · <a href="#/c/${esc(L.issuer_id)}?sec=tab-data">Data &amp; sources ›</a></div></div>
+        <div class="row" style="gap:8px"><button class="btn primary" id="pbuy">Buy</button><button class="btn" id="psell" ${p && num(p.sellable) > 0 ? "" : "disabled"}>Sell</button></div></div>
+      <div class="poskpis">${k("Shares held", p ? qtyS(p.qty) : "0", p && num(p.reserved_qty) ? `${qtyS(p.reserved_qty)} reserved for sell orders` : "")}
+        ${k("Average cost", p && p.avg_cost ? fmt.n(num(p.avg_cost), 4) : "—", "fees included")}${k("Cost basis", p ? money(p.cost, c) : "—")}
+        ${k("Current price", q ? fmt.n(q.price, decimalsFor(q.price)) : "—", q ? `${qstateTag(q)} ${q.obs_inferred ? fmt.date(q.trade_date) : esc(fmt.when(q.obs_time, TZ[L.market]))}` : "")}
+        ${k("Market value", p && p.value != null ? money(p.value, c) : "—")}${k("Unrealized", p ? signed(p.unrealized, c) : "—", p && p.unrealized_pct != null ? pctS(p.unrealized_pct) : "")}
+        ${k("Realized", p ? signed(p.realized, c) : "—")}${k("Dividends", p ? money(p.dividends, c) : "—")}${k("Of net worth", p && p.nw_pct != null ? p.nw_pct + "%" : "—", `net worth ${money(d.net_worth, d.reporting_currency)}`)}</div>
+      <div class="section"><div class="sh"><h2>Price and your trades</h2><span class="small muted" id="posnote"></span></div><div class="seg" id="posrng" style="margin-bottom:8px">${["1M", "3M", "6M", "1Y", "3Y"].map((r, i) => `<button data-r="${r}" class="${r === "6M" ? "on" : ""}">${r}</button>`).join("")}</div><div class="card card-b"><div id="poschart"></div><div class="tiny muted" id="poschartsrc" style="margin-top:6px"></div></div></div>
+      <div class="layout2 section"><div>
+        <div class="sh"><h2>Orders</h2><span class="small muted">waiting, filled, cancelled, rejected and expired</span></div>
+        ${d.orders.length ? `<div class="card"><table class="tbl small"><tbody>${d.orders.map(o => `<tr><td><span class="tag ${ORDST[o.status][1]}">${ORDST[o.status][0]}</span></td><td>${esc(orderDesc(o))}<div class="tiny muted">placed ${esc(fmt.when(o.created_at))}${o.reason ? " · " + esc(o.reason) : ""}</div></td><td class="n">${o.status === "pending" ? `<button class="btn sm ghost" data-cancel="${o.id}">Cancel</button>` : o.trade ? `<span class="num">${fmt.n(num(o.trade.price), 4)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty small">No orders for this listing yet.</div>'}
+        <div class="sh" style="margin-top:18px"><h2>Executed trades</h2><span class="small muted">each fill with the observation that supports it</span></div>
+        ${d.trades.length ? `<div class="card" style="overflow:auto"><table class="tbl small"><thead><tr><th>When</th><th>Trade</th><th class="n">Price</th><th class="n">Fee</th><th>Supporting observation</th></tr></thead><tbody>${d.trades.slice().reverse().map(t => `<tr><td class="tiny">${esc(fmt.when(t.at))}</td><td>${t.side === "buy" ? "Bought" : "Sold"} ${qtyS(t.qty)}${t.realized != null ? `<div class="tiny">realized ${signed(t.realized, c)}</div>` : ""}</td><td class="n num">${fmt.n(num(t.price), 4)}</td><td class="n num">${fmt.n(num(t.fee))}</td><td class="tiny">${esc(t.quote_provider)} · ${esc(t.quote_type || "")} · observed ${esc(fmt.when(t.quote_obs_time, TZ[L.market]))} (session ${esc(t.quote_trade_date || "")}) · ${esc(t.mode)}<div class="muted">${esc(t.rule)}${num(t.slippage_bps) ? ` · slippage ${esc(t.slippage_bps)} bps` : ""}</div></td></tr>`).join("")}</tbody></table></div>` : '<div class="empty small">No trades yet.</div>'}
+        <div class="sh" style="margin-top:18px"><h2>Cash movements</h2></div>
+        ${d.cash.length ? `<table class="tbl small"><tbody>${d.cash.map(r => `<tr><td class="tiny">${esc(fmt.when(r.at))}</td><td><span class="tag">${esc(r.kind)}</span></td><td>${esc(r.note || "")}</td><td class="n num">${signed(r.amount, r.currency)}</td></tr>`).join("")}</tbody></table>` : '<div class="empty small">None yet.</div>'}</div>
+        <div>
+        <div class="sh"><h2>My note</h2><span class="small muted">private, kept with the position</span></div>
+        ${p ? `<textarea id="posnotetx" class="posnote" rows="5" placeholder="Why you hold it, what would change your mind…">${esc(p.note || "")}</textarea><div class="row between" style="margin-top:6px"><span class="tiny muted" id="posnotemsg">${p.note_at ? "saved " + esc(fmt.ago(p.note_at)) : ""}</span><button class="btn sm" id="posnotesave">Save note</button></div>` : '<div class="empty small">Notes are kept with positions you hold or have held.</div>'}
+        <div class="sh" style="margin-top:18px"><h2>News &amp; announcements</h2></div>
+        ${d.news.length ? `<ul class="newsmini">${d.news.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a><div class="tiny muted">${esc(n.publisher)} · ${n.published_at ? esc(fmt.when(n.published_at)) : ""} · ${esc(n.kind)}</div></li>`).join("")}</ul>` : '<div class="empty small">No stored news for this company.</div>'}
+        <div class="sh" style="margin-top:18px"><h2>Corporate actions</h2></div>
+        ${d.corporate_actions.length ? `<ul class="newsmini">${d.corporate_actions.map(a => { const s = d.sim_actions.find(x => x.d === a.d && x.kind === a.kind); return `<li>${esc(a.d)} · ${esc(a.detail || a.kind)} <span class="tiny muted">(${esc(a.provider)})</span> ${s ? `<span class="tag ${s.status === "applied" ? "ok" : "warn"}">${esc(s.status)}</span>` : '<span class="tiny muted">before your position / not yet effective</span>'}</li>`; }).join("")}</ul>` : '<div class="empty small">No splits or dividends stored for this listing.</div>'}
+        <div class="tiny muted" style="margin-top:8px">${esc(d.policy.text)}</div></div></div>`;
+    $("#pbuy").onclick = () => openTicket(L.id, { side: "buy" });
+    $("#psell").onclick = () => openTicket(L.id, { side: "sell" });
+    $$("[data-cancel]", $("#posroot")).forEach(b => b.onclick = async () => { b.disabled = true; try { await sapi(`/orders/${b.dataset.cancel}/cancel`, {}); router(true); } catch (e) { alert(e.message); b.disabled = false; } });
+    if ($("#posnotesave")) $("#posnotesave").onclick = async () => { try { await sapi(`/position/${L.id}/note`, { note: $("#posnotetx").value }); $("#posnotemsg").textContent = "saved just now"; } catch (e) { $("#posnotemsg").textContent = e.message; } };
+    const chart = async (range) => {
+      const pr = await api(`/company/${L.issuer_id}/prices?range=${range}`);
+      const pts = pr.bars.map(b => [b.d, b.c]);
+      Charts.lineChart($("#poschart"), [{ name: "", points: pts, color: "#15191F", width: 1.6 }], {
+        height: 280, fmt: v => fmt.n(v) + " " + pr.currency, gaps: pr.gaps, label: `${L.ticker} price with your trades`,
+        markers: [...pr.actions.map(a => ({ d: a.d, kind: a.kind, label: a.kind === "split" ? `Split ${a.detail}` : `Dividend ${fmt.n(a.value, 3)} (ex-date)` })), ...d.markers.filter(m => !pts.length || m.d >= pts[0][0])],
+      });
+      $("#poschartsrc").textContent = `Closes ${pr.splits.length ? "adjusted for splits" : "as traded"}; trade markers use the same adjustment, placed on the session of the observation that filled them. ▲ buy ▼ sell.`;
+    };
+    $$("#posrng button").forEach(b => b.onclick = () => { $$("#posrng button").forEach(x => x.classList.toggle("on", x === b)); chart(b.dataset.r); });
+    chart("6M").catch(() => { $("#poschart").innerHTML = '<div class="empty small">No stored price history for this listing yet.</div>'; });
+  }
+
   async function router(soft) {
     const h = location.hash.slice(1) || "/";
     const [path, qs] = h.split("?");
     const params = Object.fromEntries(new URLSearchParams(qs || ""));
     page.clear();
     const parts = path.split("/").filter(Boolean);
-    $$(".mnav a").forEach(a => a.classList.toggle("on", parts[0] === "m" && a.dataset.m === parts[1]));
+    $$(".mnav a").forEach(a => a.classList.toggle("on", (parts[0] === "m" && a.dataset.m === parts[1]) || (parts[0] === "sim" && a.dataset.sim !== undefined)));
     if (!soft) { view.innerHTML = '<div class="skel" style="width:40%;height:28px;margin-bottom:14px"></div><div class="skel" style="width:70%"></div>'; window.scrollTo(0, 0); }
     const y = window.scrollY;
     try {
@@ -1498,6 +1804,7 @@
       else if (parts[0] === "ipos") await viewIpos(parts[1], params);
       else if (parts[0] === "ipo") await viewIpo(decodeURIComponent(parts[1]));
       else if (parts[0] === "compare") await viewCompare(params);
+      else if (parts[0] === "sim") await (parts[1] === "p" ? viewSimPosition(+parts[2]) : viewSim(params));
       else if (parts[0] === "sources") await viewSources();
       else view.innerHTML = '<div class="empty">Not found.</div>';
       if (soft) window.scrollTo(0, y);

@@ -748,6 +748,8 @@ def init():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     c = connect()
     c.executescript(SCHEMA)
+    from . import sim
+    c.executescript(sim.SCHEMA)           # investment simulation tables (sim_*): created once, kept across upgrades
     migrate(c)
     from . import refdata
     refdata.seed(c)                       # markets, exchanges, indices: idempotent upsert, so new venues appear on upgrade
