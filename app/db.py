@@ -751,6 +751,7 @@ def init():
     from . import sim
     c.executescript(sim.SCHEMA)           # investment simulation tables (sim_*): created once, kept across upgrades
     migrate(c)
+    sim.migrate(c)                        # single simulation (v1) -> named simulations with market wallets (repeatable)
     from . import refdata
     refdata.seed(c)                       # markets, exchanges, indices: idempotent upsert, so new venues appear on upgrade
     c.commit()

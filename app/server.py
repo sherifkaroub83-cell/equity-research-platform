@@ -1102,22 +1102,13 @@ def api_status():
 
 
 
-# ---------------------------------------------------------------- investment simulation (virtual money; see app/sim.py)
+# ---------------------------------------------------------------- investment simulations (virtual money; see app/sim.py)
 from . import sim  # noqa: E402
 
 
 def sj(x):
     """Simulation responses: decimals are sent as exact text, never as floats."""
     return Response(json.dumps(x, default=lambda v: format(v, "f") if hasattr(v, "is_finite") else str(v), ensure_ascii=False), media_type="application/json")
-
-
-def _pid(profile):
-    pid = profile or sim.PROFILE
-    if pid == sim.PROFILE:
-        sim.ensure_profile()
-    elif not db.scalar("SELECT 1 FROM sim_profile WHERE id=?", (pid,)):
-        raise HTTPException(404, "unknown simulation profile")
-    return pid
 
 
 def _sim(fn, *a):
@@ -1127,93 +1118,142 @@ def _sim(fn, *a):
         raise HTTPException(400, str(e))
 
 
-@app.get("/api/sim/summary")
-def api_sim_summary(profile: str = None, ccy: str = None):
-    return _sim(sim.summary, _pid(profile), ccy)
+def _sid(sid):
+    r = db.row("SELECT id, owner FROM sim_profile WHERE id=?", (sid,))
+    if not r or r["owner"] != sim.USER:
+        raise HTTPException(404, "simulation not found")
+    return sid
 
 
-@app.get("/api/sim/history")
-def api_sim_history(profile: str = None, ccy: str = None):
-    return _sim(sim.history, _pid(profile), ccy)
-
-
-@app.get("/api/sim/activity")
-def api_sim_activity(profile: str = None, limit: int = 40):
-    return _sim(sim.activity, _pid(profile), min(limit, 200))
-
-
-@app.get("/api/sim/ledger")
-def api_sim_ledger(profile: str = None, currency: str = None):
-    return _sim(sim.ledger, _pid(profile), currency)
-
-
-@app.get("/api/sim/orders")
-def api_sim_orders(profile: str = None, status: str = None):
-    pid = _pid(profile)
-    rows = db.rows("SELECT * FROM sim_order WHERE profile_id=?" + (" AND status=?" if status else "") + " ORDER BY created_at DESC LIMIT 300", (pid, status) if status else (pid,))
-    return sj([sim.order_view(o) for o in rows])
-
-
-@app.post("/api/sim/orders/preview")
-async def api_sim_preview(request: Request, profile: str = None):
-    return _sim(sim.preview, _pid(profile), await request.json())
-
-
-@app.post("/api/sim/orders")
-async def api_sim_place(request: Request, profile: str = None):
-    return _sim(sim.place, _pid(profile), await request.json())
-
-
-@app.post("/api/sim/orders/{oid}/cancel")
-def api_sim_cancel(oid: str, profile: str = None):
-    return _sim(sim.cancel, _pid(profile), oid)
-
-
-@app.get("/api/sim/ticket/{lid}")
-def api_sim_ticket(lid: int, profile: str = None):
-    """What the order ticket needs before the user types anything: listing, latest quote, wallet, position, policy."""
-    pid = _pid(profile)
+async def _body(request):
     try:
-        l = sim.listing(lid)
+        return await request.json()
+    except Exception:
+        return {}
+
+
+@app.get("/api/sims")
+def api_sims():
+    return sj({"simulations": sim.simulations(), "active": sim.get_active(), "user": {"id": sim.USER, "name": "Local user", "scope": "single-user local installation"},
+               "markets": [{"code": m, "name": sim.MARKET_NAME[m], "currency": sim.MARKET_CCY[m], "suggested_budget": sim.SUGGESTED[m]} for m in sim.MARKETS],
+               "default_settings": sim.DEFAULT_SETTINGS})
+
+
+@app.post("/api/sims")
+async def api_sims_create(request: Request):
+    return _sim(sim.create_draft, await _body(request))
+
+
+@app.get("/api/sims/active")
+def api_sims_active():
+    return sj(sim.get_active())
+
+
+@app.post("/api/sims/active")
+async def api_sims_active_set(request: Request):
+    b = await _body(request)
+    return _sim(sim.set_active, _sid(b.get("sim")), b.get("market"))
+
+
+@app.get("/api/sims/{sid}")
+def api_sim_get(sid: str):
+    return _sim(lambda: {**sim.sim(_sid(sid)), "settings": sim.settings(sid), "contributions": sim.contributions(sid)})
+
+
+@app.post("/api/sims/{sid}/draft")
+async def api_sim_draft(sid: str, request: Request):
+    return _sim(sim.update_draft, _sid(sid), await _body(request))
+
+
+@app.post("/api/sims/{sid}/start")
+def api_sim_start(sid: str):
+    return _sim(sim.start, _sid(sid))
+
+
+@app.post("/api/sims/{sid}/rename")
+async def api_sim_rename(sid: str, request: Request):
+    return _sim(sim.rename, _sid(sid), (await _body(request)).get("name"))
+
+
+@app.post("/api/sims/{sid}/duplicate")
+def api_sim_duplicate(sid: str):
+    return _sim(sim.duplicate, _sid(sid))
+
+
+@app.post("/api/sims/{sid}/delete")
+def api_sim_delete(sid: str):
+    return _sim(sim.delete_draft, _sid(sid))
+
+
+@app.get("/api/sims/{sid}/summary")
+def api_sim_summary(sid: str, market: str = None, ccy: str = None):
+    return _sim(sim.summary, _sid(sid), ccy, market or None)
+
+
+@app.get("/api/sims/{sid}/history")
+def api_sim_history(sid: str, market: str = None, ccy: str = None):
+    return _sim(sim.history, _sid(sid), ccy, market or None)
+
+
+@app.get("/api/sims/{sid}/activity")
+def api_sim_activity(sid: str, market: str = None, limit: int = 40):
+    return _sim(sim.activity, _sid(sid), min(limit, 200), market or None)
+
+
+@app.get("/api/sims/{sid}/ledger")
+def api_sim_ledger(sid: str, market: str = None):
+    return _sim(sim.ledger, _sid(sid), market or None)
+
+
+@app.get("/api/sims/{sid}/audit")
+def api_sim_audit(sid: str):
+    return _sim(sim.audit, _sid(sid))
+
+
+@app.get("/api/sims/{sid}/orders")
+def api_sim_orders(sid: str, status: str = None, market: str = None):
+    _sid(sid)
+    q = "SELECT * FROM sim_order WHERE profile_id=?" + (" AND status=?" if status else "") + (" AND market=?" if market else "") + " ORDER BY created_at DESC LIMIT 300"
+    return sj([sim.order_view(o) for o in db.rows(q, tuple(x for x in (sid, status, market) if x))])
+
+
+@app.post("/api/sims/{sid}/orders/preview")
+async def api_sim_preview(sid: str, request: Request):
+    return _sim(sim.preview, _sid(sid), await _body(request))
+
+
+@app.post("/api/sims/{sid}/orders")
+async def api_sim_place(sid: str, request: Request):
+    return _sim(sim.place, _sid(sid), await _body(request))
+
+
+@app.post("/api/sims/{sid}/orders/{oid}/cancel")
+def api_sim_cancel(sid: str, oid: str):
+    return _sim(sim.cancel, _sid(sid), oid)
+
+
+@app.get("/api/sims/{sid}/position/{lid}")
+def api_sim_position(sid: str, lid: int):
+    return _sim(sim.position, _sid(sid), lid)
+
+
+@app.post("/api/sims/{sid}/position/{lid}/note")
+async def api_sim_note(sid: str, lid: int, request: Request):
+    return _sim(sim.set_note, _sid(sid), lid, (await _body(request)).get("note"))
+
+
+@app.post("/api/sims/{sid}/contributions/{market}")
+async def api_sim_contrib(sid: str, market: str, request: Request):
+    return _sim(sim.set_contribution, _sid(sid), market.upper(), await _body(request))
+
+
+@app.get("/api/sims/{sid}/fx")
+def api_sim_fx_quote(sid: str, market: str, frm: str, to: str, to_amount: str = None, from_amount: str = None):
+    _sid(sid)
+    try:
+        r = sim.fx_quote(sid, market.upper(), frm.upper(), to.upper(), to_amount=to_amount, from_amount=from_amount if to_amount is None else None)
     except sim.SimError as e:
-        raise HTTPException(404, str(e))
-    q = sim.latest_quote(lid)
-    w = db.row("SELECT * FROM sim_wallet WHERE profile_id=? AND currency=?", (pid, l["currency"]))
-    pos = db.row("SELECT qty, reserved_qty FROM sim_position WHERE profile_id=? AND listing_id=?", (pid, lid))
-    return sj({"listing": {k: l[k] for k in ("id", "ticker", "isin", "issuer_id", "issuer_name", "exchange_code", "exchange_short", "exchange_name", "currency", "market")},
-               "quote": q and {k: q.get(k) for k in ("price", "prev_close", "change", "change_pct", "obs_time", "trade_date", "quote_type", "provider", "obs_inferred", "state", "source_url")},
-               "wallet": w and {"currency": w["currency"], "cash": w["cash"], "reserved": w["reserved"], "available": sim.ms(sim.D(w["cash"]) - sim.D(w["reserved"]))},
-               "position": pos, "policy": sim.fill_policy_text(l, q), "fees": sim.settings(pid)["fees"].get(l["market"]), "slippage_bps": sim.settings(pid)["slippage_bps"],
-               "watching": bool(db.scalar("SELECT 1 FROM sim_watch WHERE profile_id=? AND listing_id=?", (pid, lid))),
-               "supported": l["currency"] in sim.CURRENCIES})
-
-
-@app.get("/api/sim/position/{lid}")
-def api_sim_position(lid: int, profile: str = None):
-    return _sim(sim.position, _pid(profile), lid)
-
-
-@app.post("/api/sim/position/{lid}/note")
-async def api_sim_note(lid: int, request: Request, profile: str = None):
-    b = await request.json()
-    return _sim(sim.set_note, _pid(profile), lid, b.get("note"))
-
-
-@app.get("/api/sim/contributions")
-def api_sim_contribs(profile: str = None):
-    return _sim(sim.contributions, _pid(profile))
-
-
-@app.post("/api/sim/contributions/{ccy}")
-async def api_sim_contrib_set(ccy: str, request: Request, profile: str = None):
-    return _sim(sim.set_contribution, _pid(profile), ccy.upper(), await request.json())
-
-
-@app.get("/api/sim/fx")
-def api_sim_fx_quote(frm: str, to: str, to_amount: str = None, from_amount: str = None, profile: str = None):
-    pid = _pid(profile)
-    try:
-        r = sim.fx_quote(pid, frm.upper(), to.upper(), to_amount=to_amount, from_amount=from_amount if to_amount is None else None)
+        raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(400, f"amount: {e}")
     if not r:
@@ -1221,38 +1261,72 @@ def api_sim_fx_quote(frm: str, to: str, to_amount: str = None, from_amount: str 
     return sj(r)
 
 
-@app.post("/api/sim/fx")
-async def api_sim_fx(request: Request, profile: str = None):
-    return _sim(sim.convert, _pid(profile), await request.json())
+@app.post("/api/sims/{sid}/fx")
+async def api_sim_fx(sid: str, request: Request):
+    return _sim(sim.convert, _sid(sid), await _body(request))
 
 
-@app.get("/api/sim/watchlist")
-def api_sim_watchlist(profile: str = None):
-    return _sim(sim.watchlist, _pid(profile))
+@app.post("/api/sims/{sid}/cash")
+async def api_sim_cash(sid: str, request: Request):
+    return _sim(sim.adjust_cash, _sid(sid), await _body(request))
 
 
-@app.post("/api/sim/watch/{lid}")
-async def api_sim_watch(lid: int, request: Request, profile: str = None):
-    b = await request.json()
-    return _sim(sim.watch, _pid(profile), lid, bool(b.get("on")))
+@app.get("/api/sims/{sid}/watchlist")
+def api_sim_watchlist(sid: str):
+    return _sim(sim.watchlist, _sid(sid))
 
 
-@app.get("/api/sim/settings")
-def api_sim_settings(profile: str = None):
-    return _sim(sim.settings, _pid(profile))
+@app.post("/api/sims/{sid}/watch/{lid}")
+async def api_sim_watch(sid: str, lid: int, request: Request):
+    return _sim(sim.watch, _sid(sid), lid, bool((await _body(request)).get("on")))
 
 
-@app.post("/api/sim/settings")
-async def api_sim_settings_set(request: Request, profile: str = None):
-    return _sim(sim.set_settings, _pid(profile), await request.json())
+@app.get("/api/sims/{sid}/settings")
+def api_sim_settings(sid: str):
+    return _sim(sim.settings, _sid(sid))
 
 
-@app.get("/api/sim/held")
-def api_sim_held(profile: str = None):
-    """Listing ids held or with open orders (to mark them in directories and company pages)."""
-    pid = _pid(profile)
-    return sj({"held": [r["listing_id"] for r in db.rows("SELECT listing_id FROM sim_position WHERE profile_id=? AND CAST(qty AS REAL)>0", (pid,))],
-               "pending": [r["listing_id"] for r in db.rows("SELECT DISTINCT listing_id FROM sim_order WHERE profile_id=? AND status='pending'", (pid,))]})
+@app.post("/api/sims/{sid}/settings")
+async def api_sim_settings_set(sid: str, request: Request):
+    return _sim(sim.set_settings, _sid(sid), await _body(request))
+
+
+@app.get("/api/sim/ticket/{lid}")
+def api_sim_ticket(lid: int, sim_id: str = Query(None, alias="sim")):
+    """Order ticket context: the listing and quote, the simulations that can trade it (their markets include the
+    listing's market) and, for the chosen one, its wallet in the listing's market and the position."""
+    try:
+        l = sim.listing(lid)
+        el = sim.eligible(lid)
+    except sim.SimError as e:
+        raise HTTPException(404, str(e))
+    q = sim.latest_quote(lid)
+    act = sim.get_active()
+    ids = [x["id"] for x in el["simulations"]]
+    chosen = sim_id if sim_id in ids else (act["sim"] if act and act["sim"] in ids else (ids[0] if len(ids) == 1 else None))
+    out = {"listing": {k: l[k] for k in ("id", "ticker", "isin", "issuer_id", "issuer_name", "exchange_code", "exchange_short", "exchange_name", "currency", "market")},
+           "quote": q and {k: q.get(k) for k in ("price", "prev_close", "change", "change_pct", "obs_time", "trade_date", "quote_type", "provider", "obs_inferred", "state", "source_url")},
+           "policy": sim.fill_policy_text(l, q), "eligible": el, "active": act, "sim": None, "supported": l["currency"] in sim.CURRENCIES}
+    if chosen:
+        mkt = l["market"]
+        base = sim.MARKET_CCY[mkt]
+        bal = db.rows("SELECT currency, cash, reserved FROM sim_wallet_m WHERE profile_id=? AND market=?", (chosen, mkt))
+        for b in bal:
+            b["available"] = sim.ms(sim.D(b["cash"]) - sim.D(b["reserved"]))
+        st = sim.settings(chosen)
+        out["sim"] = {"id": chosen, "name": db.scalar("SELECT name FROM sim_profile WHERE id=?", (chosen,)),
+                      "wallet": {"market": mkt, "name": sim.MARKET_NAME[mkt], "base": base, "currency": l["currency"], "sub_balance": l["currency"] != base, "balances": bal},
+                      "position": db.row("SELECT qty, reserved_qty FROM sim_position WHERE profile_id=? AND listing_id=?", (chosen, lid)),
+                      "fees": st["fees"].get(mkt), "slippage_bps": st["slippage_bps"], "fx_spread_pct": st["fx_spread_pct"],
+                      "watching": bool(db.scalar("SELECT 1 FROM sim_watch WHERE profile_id=? AND listing_id=?", (chosen, lid)))}
+    return sj(out)
+
+
+@app.get("/api/sim/held/{lid}")
+def api_sim_held(lid: int):
+    """Simulations holding this listing (for the company page)."""
+    return sj(db.rows("""SELECT p.id, p.name, ps.qty FROM sim_position ps JOIN sim_profile p ON p.id=ps.profile_id
+                         WHERE ps.listing_id=? AND CAST(ps.qty AS REAL)>0 AND p.status='active' AND p.is_test=0 ORDER BY p.name""", (lid,)))
 
 
 @app.get("/api/about")

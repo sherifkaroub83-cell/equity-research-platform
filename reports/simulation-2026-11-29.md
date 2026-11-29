@@ -71,3 +71,23 @@ Virtual money only. No order leaves the application. Fills are decided by the ap
   - Egypt directory → Trade → ticket → review → submit → position → portfolio;
   - monthly top-up, currency conversion, ledger and reporting currency;
   - a real fill from a live EGX observation made after submission.
+
+## Version 2: named simulations, market wallets, setup flow, sidebar (29 Nov 2026)
+- **Simulations.** There is no automatic funding any more. A simulation starts as a draft: no wallets, money, orders or deposits. Setup has four steps: markets, budgets with optional monthly top-ups, name and conditions, review. **Start Simulation** atomically records the start time and funds each selected wallet once, keyed on `<sim>:initial:<currency>`, so repeated or concurrent Start requests cannot fund it twice.
+- **Wallets.** There is one wallet per selected market, in that market's currency. A listing trades only from its own market's wallet. A USD-quoted listing in the UAE (or the EGX USD lines) needs a USD sub-balance in that same wallet, funded by an explicit conversion whose rate, sources and spread cost are shown before confirmation. Money never moves between markets implicitly.
+- **History and audit.** Opening budgets stay as their original ledger entries. Cash added or withdrawn later is a dated `deposit` or `withdrawal`. Changes to conditions and contributions apply from then on and are written to `sim_audit`. Renaming is audited too. "Duplicate setup" creates a new draft with the same markets, budgets, plans and conditions, but no history.
+- **Migration.** On upgrade, the single v1 simulation became "My first simulation", active since its original creation time. Its per-currency wallets became the matching market wallets; ledger entries, orders and positions gained their market, and its contribution plans carried over. Nothing was deleted. The migration is repeatable. A v1 conversion between two currencies that now belong to different market wallets is relabelled `transfer_out`/`transfer_in`: money moved between wallets, not a return.
+- **Navigation.** A glass sidebar holds Markets (country-code chips), My Simulations, Comparison, Activity, Sources, and the local user with settings. It can collapse to a 76 px icon rail with tooltips; the preference persists, Ctrl+[ toggles it, and arrow keys move between items. On narrow screens it becomes an overlay drawer. A compact header holds search and the active simulation and wallet chip, which stays visible on research pages.
+- **Tests.** 22 automated tests (`tests/test_sim.py`) cover:
+  - setup and drafts;
+  - start idempotency;
+  - per-market contributions;
+  - two simulations holding the same stock;
+  - insufficient funds in one wallet with money in another;
+  - UAE USD sub-balances;
+  - isolation;
+  - duplicate setup;
+  - audited, prospective settings;
+  - restart persistence;
+  - migration;
+  - every v1 execution rule.

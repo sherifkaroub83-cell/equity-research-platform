@@ -1,0 +1,11 @@
+[{"viewport":[1440,1000]},
+ {"open":"#/sims"},{"eval":"localStorage.setItem('nav.collapsed','0');'x'"},{"reload":true},{"until":"document.querySelector('.simcard')","timeout":20000,"every":200},{"wait":1200},
+ {"shot":"21-expanded-final"},
+ {"click":"#sbtoggle"},{"wait":400},
+ {"eval":"(()=>{const a=document.querySelector('[data-nav=\"m-AE\"]');a.dispatchEvent(new MouseEvent('mouseenter'));return document.querySelector('#tipfly').textContent})()","label":"tooltip"},
+ {"shot":"22-collapsed-final"},
+ {"eval":"(()=>{location.hash='#/m/EG';return 1})()"},{"until":"document.querySelector('#dirbody tr[data-c]')","timeout":30000,"every":200},{"wait":800},
+ {"eval":"'tooltip after navigation hidden: '+document.querySelector('#tipfly').hidden+' | active: '+document.querySelector('.sb-nav a.on').dataset.nav","label":"nav clears tooltip"},
+ {"shot":"23-collapsed-market-page"},
+ {"click":"#sbtoggle"},{"wait":300}
+]
