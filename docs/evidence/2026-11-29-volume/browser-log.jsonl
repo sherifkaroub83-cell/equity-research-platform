@@ -1,0 +1,72 @@
+{"at":"2026-11-29T20:40:24.941Z","file":"steps.json","eval":"init","value":"ok"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"hide footer","value":"hidden"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"COMI activity","value":"tiles: Session volume | 875.1k | shares · 29 Nov · final || Traded value | EGP109.89m | as published · 29 Nov · final || Trades | 1,603 | executed trades · 29 Nov · final || 20-session average volume | 3.01m | shares · 20 of 20 sessions, 1 Nov – 26 Nov || Relative volume | 0.29× | completed session ÷ average of the 20 sessions before it ## meta: Final session total\nSession 29 Nov 2026\nsource EGX market watch (official)\nobserved 29 Nov 2026, 15:35 EET\nas traded"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"chart","value":"volume bars: 244 | hatched: 0 | legend: Close / Volume, close ≥ previous close / close below it / Dividend ex-date / Split | hscroll: false"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"tooltip at the last session","value":"2026-11-29 | O 124.25 H 126.7 L 124.3 C 125.12 EGP | Volume 875,091 | Traded value EGP 109.89M · 1,603 trades | source egx"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"drag to zoom (both panels)","value":"zoomed: true 17 Jun – 22 Oct | bars now 88"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","click":"#pxzoom","ok":true}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","click":"#pxvol","ok":true}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"volume toggle","value":"volume panel off: true pressed=false"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","click":"#pxvol","ok":true}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","until":"document.querySelector('#actbody .act .v')","ok":true,"seconds":0.004}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"Aramco activity (Yahoo: volume only)","value":"Session volume | 3.75m | shares · 29 Nov · final || Traded value | not available | Yahoo Finance does not publish traded value for this listing; it is not estimated from price × volume. || Trades | not available | Yahoo Finance does not publish the number of trades for this listing. || 20-session average volume | 8.67m | shares · 20 of 20 sessions, 1 Nov – 26 Nov || Relative volume | 0.43× | completed session ÷ average of the 20 sessions before it"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","until":"document.querySelector('#dirbody tr[data-c]')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","click":"[data-sortchip=volume_desc]","ok":true}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","until":"document.querySelector('#dirtbl.showact') && document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"most active by volume","value":"top by volume: ARAB 778.46m, CRST 319.37m, COPR 98.30m, AREH 52.87m, PHGC 49.11m, LUTS 48.11m | basis: Most active by volume · ranked session 29 Nov 2026 (totals final from 15:00). Activity from other sessions is listed after it, never ranked with it. Volume counts shares and traded value is money, eac"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"document.getElementById('dirsec').scrollIntoView();'ok'","value":"ok"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","click":"[data-sortchip=turnover_desc]","ok":true}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"most active by traded value","value":"top by value: CRST 430.50m EGP · 29 Nov · final, PHDC 315.70m EGP · 29 Nov · final, ORHD 281.37m EGP · 29 Nov · final, TMGH 245.76m EGP · 29 Nov · final, ARAB 205.97m EGP · 29 Nov · final | dividers: "}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","until":"document.querySelector('#membody tr')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"index constituent activity","value":"Constituent traded value (calculated) · 29 Nov 2026 | EGP 750.56m | Sum of the traded value of the 13 listed constituents with an observation for this session (final session totals), from egx. Membership is incomplete: 13 of 30 constituents are known, so this understates the index's full activity. It is not a figure published by The Egyptian Exchange (EGX); share volumes of different companies are not added, and indices that overlap are not summed into a market total."}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"document.querySelector('.cact') && document.querySelector('.","value":"ok"}
+{"at":"2026-11-29T20:40:24.942Z","file":"steps.json","eval":"errors","value":"errors: []"}
+{"at":"2026-11-29T20:41:24.647Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"company 1440","value":"hscroll=false docW=1425 vw=1440 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.003}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"directory 1440","value":"hscroll=false docW=1425 vw=1440 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"company 1024","value":"hscroll=false docW=1009 vw=1024 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"directory 1024","value":"hscroll=true docW=1187 vw=1024 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"company 768","value":"hscroll=false docW=768 vw=768 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"directory 768","value":"hscroll=false docW=916 vw=916 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"company 390","value":"hscroll=false docW=390 vw=390 errors=[]"}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:41:24.648Z","file":"steps-responsive.json","eval":"directory 390","value":"hscroll=false docW=634 vw=634 errors=[]"}
+{"at":"2026-11-29T20:43:44.826Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"company 1440","value":"hscroll=false docW=1425 vw=1440 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"directory 1440","value":"hscroll=false docW=1425 vw=1440 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"company 1024","value":"hscroll=false docW=1009 vw=1024 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.002}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"directory 1024","value":"hscroll=false docW=1009 vw=1024 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"company 768","value":"hscroll=false docW=768 vw=768 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.003}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"directory 768","value":"hscroll=false docW=768 vw=768 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')","ok":true,"seconds":0}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"document.querySelector('footer.foot').style.display='none';v","value":"ok"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"company 390","value":"hscroll=false docW=390 vw=390 errors=[]"}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","until":"document.querySelector('#dirbody tr[data-c] .actcell .v')","ok":true,"seconds":0.001}
+{"at":"2026-11-29T20:43:44.827Z","file":"steps-responsive.json","eval":"directory 390","value":"hscroll=false docW=390 vw=390 errors=[]"}

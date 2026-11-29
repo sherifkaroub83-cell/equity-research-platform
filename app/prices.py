@@ -26,7 +26,7 @@ import traceback
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from . import db, net, providers, tradingcal
+from . import activity, db, net, providers, tradingcal
 from .db import now_iso
 
 YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
@@ -102,6 +102,8 @@ def parse_spark(resp, exchange, now=None):
         qtype = "delayed intraday" if st["state"] == "open" and trade_date == (now or datetime.now(tradingcal.tz(exchange))).astimezone(tradingcal.tz(exchange)).date().isoformat() else "session close"
     else:
         return None, "no price in the response"
+    vol = m.get("regularMarketVolume") if not inferred else None      # the session's share volume so far (cumulative)
+    at = (now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z") if now else now_iso())
     prior = [c for d, c in bars if d < trade_date]
     prev = prior[-1] if prior else None
     chg = pct = None
@@ -109,7 +111,9 @@ def parse_spark(resp, exchange, now=None):
         chg = price - prev
         pct = chg / prev * 100
     return {"price": float(price), "prev_close": prev, "change": chg, "change_pct": pct, "trade_date": trade_date, "obs_time": obs,
-            "obs_inferred": inferred, "quote_type": qtype, "currency": m.get("currency"), "bars": bars}, None
+            "obs_inferred": inferred, "quote_type": qtype, "currency": m.get("currency"), "bars": bars,
+            "volume": float(vol) if vol is not None else None,
+            "activity_status": (activity.status_for(exchange, trade_date, at) if exchange in tradingcal.EXCHANGES else "final") if vol is not None else None}, None
 
 
 def parse_sa_row(row, exchange, now=None):
@@ -142,9 +146,12 @@ def sa_quote_obs(q, exchange):
     td = q.get("trade_date") or q["obs_time"][:10]
     date_only = q["obs_time"].endswith("T00:00:00Z") or q.get("delay") == "end-of-day"
     obs_t = tradingcal.session_close_utc(exchange, date.fromisoformat(td)) if date_only and exchange in tradingcal.EXCHANGES else q["obs_time"]
+    vol = q.get("volume")
     return {"price": q["price"], "prev_close": prev, "change": (q["price"] - prev) if prev else None, "change_pct": ((q["price"] / prev - 1) * 100) if prev else None,
             "trade_date": td, "obs_time": obs_t, "obs_inferred": 1 if date_only else 0,
-            "quote_type": "end-of-day (quote page)" if date_only else "delayed intraday", "currency": q.get("currency")}
+            "quote_type": "end-of-day (quote page)" if date_only else "delayed intraday", "currency": q.get("currency"),
+            "volume": float(vol) if vol is not None else None,
+            "activity_status": ("final" if date_only else activity.status_for(exchange, td, now_iso()) if exchange in tradingcal.EXCHANGES else "intraday") if vol is not None else None}
 
 
 # ---------------------------------------------------------------------------------------------- EGX official market watch
@@ -152,6 +159,14 @@ EGX_BFF = "https://beta.egx.com.eg/api/bff/egx/market-watch"
 EGX_HEADERS = {"Accept": "application/json", "x-egx-bff-request": "1", "Referer": "https://beta.egx.com.eg/en/market/market-watch"}
 EGX_CACHE_S = 60                      # one bulk request serves every refresh within a minute
 EGX_CURRENCY = {"Egyptian Pound": "EGP", "US Dollar": "USD", "Euro": "EUR"}
+EGX_VALUE_CCY = "EGP"                 # the watch's 'value' is in EGP for every line: on USD lines value / volume is the
+                                      # USD price times the EGP rate (MOIL 29 Nov 2026: 0.679 USD, value/volume 37.10)
+
+
+def egx_currency(label):
+    """'US Dollar ($)' and 'US Dollar' -> USD; unknown labels -> None."""
+    label = (label or "").split("(")[0].strip()
+    return EGX_CURRENCY.get(label)
 _egx_cache = {}
 
 
@@ -198,10 +213,20 @@ def parse_egx_row(row, now=None):
     if not price:
         return None, "no price"
     chg = (price - prev) if prev else None
+    obs = obs_local.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    # activity: 'volume' = shares, 'value' = traded value (EGP), 'trades' = executed trades; each is the session's
+    # running total at writeTime (final once observed FINAL_AFTER_CLOSE minutes after the close). Missing -> NULL.
+    vol, val, trd = row.get("volume"), row.get("value"), row.get("trades")
     return {"price": float(price), "prev_close": prev or None, "change": chg, "change_pct": (chg / prev * 100) if prev else None,
-            "trade_date": td.isoformat(), "obs_time": obs_local.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), "obs_inferred": 0,
+            "trade_date": td.isoformat(), "obs_time": obs, "obs_inferred": 0,
             "quote_type": "session close (EGX official)" if closed else "delayed intraday (EGX, ~15 min)",
-            "currency": EGX_CURRENCY.get(row.get("curr") or "", None), "trades": row.get("trades"), "egx_close": close, "egx_last": last}, None
+            "currency": egx_currency(row.get("curr")), "egx_close": close, "egx_last": last,
+            "volume": float(vol) if vol is not None else None, "turnover": float(val) if val is not None else None,
+            "turnover_ccy": EGX_VALUE_CCY if val is not None else None, "trades": int(trd) if trd is not None else None,
+            "activity_status": activity.status_for("EG-EGX", td.isoformat(), obs),
+            "bar": {"d": td.isoformat(), "o": row.get("openPrice") or None, "h": row.get("high") or None, "l": row.get("low") or None, "c": close,
+                    "v": float(vol) if vol is not None else None, "t": float(val) if val is not None else None, "tc": EGX_VALUE_CCY if val is not None else None,
+                    "n": int(trd) if trd is not None else None, "seen": obs} if closed and close else None}, None
 
 
 def _egx_pass(listings, stats, counts, job_id, done):
@@ -243,6 +268,9 @@ def _egx_pass(listings, stats, counts, job_id, done):
             out = store(con, l, q, "egx", job_id, sid)
             counts[out] = counts.get(out, 0) + 1
             stats.outcome(l["id"], "egx", out, q)
+            if out != "rejected" and q.get("bar") and q["activity_status"] == "final":
+                # the official session record becomes a daily bar (as traded) once the session is final
+                activity.store_bars(con, l, "egx", [q["bar"]], sid)
             if out != "rejected":
                 done.add(l["id"])
                 stats.add("egx", ok=1)
@@ -274,41 +302,74 @@ def _finish_checks(listings, stats):
 
 
 # ---------------------------------------------------------------------------------------------- storage
+ACT_COLS = ("volume", "turnover", "turnover_ccy", "trades", "activity_status")
+
+
+def has_activity(q):
+    return any(q.get(k) is not None for k in ("volume", "turnover", "trades"))
+
+
 def store(con, lst, q, provider, job_id, source_id=None, correction=False):
-    """Insert the observation and advance quote_latest. Returns added | unchanged | older | rejected."""
+    """Insert the observation and advance quote_latest. Returns added | unchanged | older | rejected.
+
+    Activity (volume, traded value, trades) travels with its observation. A later snapshot of the same session
+    replaces the displayed activity (session totals are cumulative and are never added together); an observation
+    without activity keeps the session's last known activity; a new session without activity shows none (unknown)."""
     reason = None
     cur_ok = lst.get("currency")
     if q.get("currency") and cur_ok and q["currency"] != cur_ok and not (q["currency"] == "USD" and lst["exchange_code"].startswith("US-")):
         reason = f"currency {q['currency']} differs from the listing's trading currency {cur_ok}"
     t = now_iso()
-    cur = con.execute("""INSERT OR IGNORE INTO quote(listing_id,price,prev_close,change,change_pct,currency,obs_time,trade_date,delay,market_state,provider,source_id,retrieved_at,accepted,reject_reason,obs_inferred)
-                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+    act = tuple(q.get(k) for k in ACT_COLS)
+    cur = con.execute("""INSERT OR IGNORE INTO quote(listing_id,price,prev_close,change,change_pct,currency,obs_time,trade_date,delay,market_state,provider,source_id,retrieved_at,accepted,reject_reason,obs_inferred,
+                                                     volume,turnover,turnover_ccy,trades,activity_status)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (lst["id"], q["price"], q.get("prev_close"), q.get("change"), q.get("change_pct"), q.get("currency") or cur_ok, q["obs_time"], q["trade_date"],
-                       q["quote_type"], None, provider, source_id, t, 0 if reason else 1, reason, q.get("obs_inferred", 0)))
+                       q["quote_type"], None, provider, source_id, t, 0 if reason else 1, reason, q.get("obs_inferred", 0), *act))
     if reason:
         return "rejected"
-    qid = cur.lastrowid if cur.rowcount else con.execute("SELECT id FROM quote WHERE listing_id=? AND provider=? AND obs_time=?", (lst["id"], provider, q["obs_time"])).fetchone()[0]
-    ex = con.execute("SELECT trade_date, obs_time, price, prev_close, provider, obs_inferred FROM quote_latest WHERE listing_id=?", (lst["id"],)).fetchone()
+    if cur.rowcount:
+        qid = cur.lastrowid
+    else:
+        old = con.execute("SELECT id, volume, turnover, trades FROM quote WHERE listing_id=? AND provider=? AND obs_time=?", (lst["id"], provider, q["obs_time"])).fetchone()
+        qid = old[0]
+        if has_activity(q) and old[1] is None and old[2] is None and old[3] is None:
+            # the same observation was stored before activity was collected: enrich it (its price is unchanged)
+            con.execute("UPDATE quote SET volume=?, turnover=?, turnover_ccy=?, trades=?, activity_status=? WHERE id=?", (*act, qid))
+    ex = con.execute("""SELECT trade_date, obs_time, price, prev_close, provider, obs_inferred, volume, turnover, trades, activity_session
+                        FROM quote_latest WHERE listing_id=?""", (lst["id"],)).fetchone()
     # ordering: a later session wins; within a session a later time wins, and a real observation time beats a time that
     # was only inferred from the session date
     newer = not ex or q["trade_date"] > (ex[0] or "") or (q["trade_date"] == ex[0] and (
         (ex[5] and not q.get("obs_inferred")) or (bool(ex[5]) == bool(q.get("obs_inferred")) and q["obs_time"] > (ex[1] or ""))))
     same = ex and (q["trade_date"], q["obs_time"]) == (ex[0] or "", ex[1] or "")
+    if has_activity(q):
+        new_act = (*act, q["trade_date"], q["obs_time"], provider, qid)
+    elif ex and ex[9] == q["trade_date"]:
+        new_act = None                                       # keep the session's activity already shown
+    else:
+        new_act = (None,) * 9                                # a new session: its activity is unknown until observed
     if ex and not newer and not same and not correction:
         # same session with a better-timed stored observation, or an older one: nothing replaces the displayed
         # observation and its retrieval time stays the time it was retrieved (the check itself is recorded separately)
         return "unchanged" if q["trade_date"] == ex[0] else "older"
     if same and ex[2] == q["price"] and ex[3] == q.get("prev_close") and not correction:
+        if has_activity(q) and ex[4] == provider and (ex[6], ex[7], ex[8]) != (q.get("volume"), q.get("turnover"), q.get("trades")):
+            con.execute("""UPDATE quote_latest SET volume=?, turnover=?, turnover_ccy=?, trades=?, activity_status=?, activity_session=?, activity_obs_time=?,
+                           activity_provider=?, activity_quote_id=? WHERE listing_id=?""", (*new_act, lst["id"]))
         return "unchanged"
     # equal session and time from a different provider: keep the incumbent unless it was an inferred-time list price
     if same and ex[4] != provider and q.get("obs_inferred") and not correction:
         return "unchanged"
-    con.execute("""INSERT INTO quote_latest(listing_id,quote_id,price,prev_close,change,change_pct,currency,trade_date,obs_time,obs_inferred,quote_type,provider,retrieved_at,job_id)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(listing_id) DO UPDATE SET quote_id=excluded.quote_id, price=excluded.price, prev_close=excluded.prev_close,
-                   change=excluded.change, change_pct=excluded.change_pct, currency=excluded.currency, trade_date=excluded.trade_date, obs_time=excluded.obs_time,
-                   obs_inferred=excluded.obs_inferred, quote_type=excluded.quote_type, provider=excluded.provider, retrieved_at=excluded.retrieved_at, job_id=excluded.job_id""",
-                (lst["id"], qid, q["price"], q.get("prev_close"), q.get("change"), q.get("change_pct"), q.get("currency") or cur_ok, q["trade_date"], q["obs_time"],
-                 q.get("obs_inferred", 0), q["quote_type"], provider, t, job_id))
+    acols = ("volume", "turnover", "turnover_ccy", "trades", "activity_status", "activity_session", "activity_obs_time", "activity_provider", "activity_quote_id")
+    cols = ["quote_id", "price", "prev_close", "change", "change_pct", "currency", "trade_date", "obs_time", "obs_inferred", "quote_type", "provider", "retrieved_at", "job_id"]
+    vals = [qid, q["price"], q.get("prev_close"), q.get("change"), q.get("change_pct"), q.get("currency") or cur_ok, q["trade_date"], q["obs_time"],
+            q.get("obs_inferred", 0), q["quote_type"], provider, t, job_id]
+    if new_act is not None:
+        cols += acols
+        vals += list(new_act)
+    con.execute(f"""INSERT INTO quote_latest(listing_id,{",".join(cols)}) VALUES(?,{",".join("?" * len(cols))})
+                    ON CONFLICT(listing_id) DO UPDATE SET {", ".join(f"{c}=excluded.{c}" for c in cols)}""", (lst["id"], *vals))
     return "added"
 
 
@@ -800,25 +861,43 @@ def start_background():
 
 
 # ---------------------------------------------------------------------------------------------- history backfill (separate from quotes)
+VOLUME_RETRY_HOURS = 24               # a provider that gave no volume is asked again at most once a day
+
+
 def history_status(listing_id):
+    """Price coverage and volume coverage of the stored daily bars, measured separately. 'volume_missing' counts stored
+    dates with a bar but no volume from any provider; 'provisional' counts bars retrieved before their session closed."""
     lst = db.row("SELECT * FROM listing WHERE id=?", (listing_id,))
     if not lst:
         return None
-    last = db.row("SELECT MAX(d) d, COUNT(*) n FROM price_bar WHERE listing_id=?", (listing_id,))
+    last = db.row("SELECT MAX(d) d, COUNT(DISTINCT d) n FROM price_bar WHERE listing_id=?", (listing_id,))
     ex = lst["exchange_code"]
     ls = tradingcal.last_completed(ex) if ex in tradingcal.EXCHANGES else None
     gap = None
     if last["d"] and ls:
         gap = sum(1 for i in range((ls - date.fromisoformat(last["d"])).days) if tradingcal.is_trading_day(ex, date.fromisoformat(last["d"]) + timedelta(days=i + 1)))
+    # every stored date with a price but no volume from any provider (the whole history: a provider may answer later)
+    vol = db.rows("""SELECT d FROM (SELECT d, MAX(volume IS NOT NULL) hv FROM price_bar WHERE listing_id=? GROUP BY d) WHERE hv=0 ORDER BY d""", (listing_id,))
+    recent = db.rows("SELECT d, first_seen, bar_status FROM price_bar WHERE listing_id=? AND d>=? AND provider<>'egx'", (listing_id, (date.today() - timedelta(days=10)).isoformat()))
+    prov = sorted({r["d"] for r in recent if activity.is_provisional(r, ex) and (not ls or r["d"] <= ls.isoformat())})
+    vcov = db.row("SELECT COUNT(*) n, SUM(hv) hv FROM (SELECT d, MAX(volume IS NOT NULL) hv FROM price_bar WHERE listing_id=? GROUP BY d)", (listing_id,))
     return {"listing_id": listing_id, "bars": last["n"], "last_bar": last["d"], "last_session": ls.isoformat() if ls else None,
-            "missing_sessions": gap if last["d"] else None, "queued": listing_id in _history_busy or listing_id in _history_q}
+            "missing_sessions": gap if last["d"] else None, "queued": listing_id in _history_busy or listing_id in _history_q,
+            "volume_dates": vcov["hv"] or 0, "price_dates": vcov["n"] or 0,
+            "volume_missing": len(vol), "volume_missing_first": vol[0]["d"] if vol else None, "provisional": len(prov), "provisional_first": prov[0] if prov else None,
+            "volume_retry_at": db.kv_get(f"volume_retry:{listing_id}")}
 
 
 def queue_history(listing_id):
     st = history_status(listing_id)
     if not st or st["queued"]:
         return st
-    if st["bars"] and (st["missing_sessions"] or 0) <= 1:
+    gaps = not st["bars"] or (st["missing_sessions"] or 0) > 1
+    if not gaps and (st["volume_missing"] or st["provisional"]):
+        last_try = st.get("volume_retry_at")
+        if not last_try or (datetime.now(timezone.utc) - datetime.fromisoformat(last_try.replace("Z", "+00:00"))).total_seconds() > VOLUME_RETRY_HOURS * 3600:
+            gaps = True                     # dates are present but volume is missing or provisional: enrich them
+    if not gaps:
         return st
     with _lock:
         if listing_id not in _history_q:
@@ -846,18 +925,22 @@ def _history_worker_tick():
 
 
 def backfill(listing_id):
-    """Retrieve only the missing range of daily bars (plus dividends and splits in that range) and review the series."""
+    """Retrieve the missing range of daily bars (plus dividends and splits in that range), enrich stored dates that lack
+    volume or were captured before their session closed, and review the series."""
     from . import extract
     lst = db.row("SELECT * FROM listing WHERE id=?", (listing_id,))
     st = history_status(listing_id)
+    if st["volume_missing"] or st["provisional"]:
+        db.kv_set(f"volume_retry:{listing_id}", now_iso())
     yp = providers.get("yahoo")
     sym = yp.symbol_for(lst) if lst["exchange_code"] not in NO_YAHOO else None
     if sym:
-        gap_days = (date.today() - date.fromisoformat(st["last_bar"])).days if st["last_bar"] else None
+        oldest = min([x for x in (st["last_bar"], st["volume_missing_first"], st["provisional_first"]) if x] or [None]) if st["last_bar"] else None
+        gap_days = (date.today() - date.fromisoformat(oldest)).days if oldest else None
         rng = "10y" if gap_days is None or gap_days > 1500 else "5y" if gap_days > 360 else "1y" if gap_days > 85 else "3mo" if gap_days > 25 else "1mo"
         d = yp.chart(sym, rng=rng)
         sid = db.add_source("yahoo", "history", d["url"], f"Yahoo Finance daily history {sym} ({rng})")
-        added = extract._store_bars(listing_id, "yahoo", d["bars"], sid)
+        res = extract.store_bars(lst, "yahoo", d["bars"], sid)
         con = db.conn()
         with db.write_lock():
             for dv in d["dividends"]:
@@ -865,12 +948,13 @@ def backfill(listing_id):
             for sp in d["splits"]:
                 con.execute("INSERT OR IGNORE INTO corporate_action(listing_id,d,kind,value,detail,provider,source_id) VALUES(?,?,?,?,?,?,?)", (listing_id, sp["d"], "split", sp["value"], f"Split {sp['ratio']}", "yahoo", sid))
             con.commit()
-        all_bars = [{"d": r["d"], "c": r["close"], "v": r["volume"]} for r in db.rows("SELECT d, close, volume FROM price_bar WHERE listing_id=? AND provider='yahoo' ORDER BY d", (listing_id,))]
+        all_bars = [{"d": r["d"], "c": r["close"], "v": r["volume"], "seen": r["first_seen"], "basis": r["volume_basis"]}
+                    for r in db.rows("SELECT d, close, volume, first_seen, volume_basis FROM price_bar WHERE listing_id=? AND provider='yahoo' ORDER BY d", (listing_id,))]
         extract.review_series(lst, "yahoo", all_bars, {"currency": d.get("currency"), "last_trade": d.get("obs_time")})
-        return {"provider": "yahoo", "range": rng, "added": added}
+        return {"provider": "yahoo", "range": rng, **res}
     sa = providers.get("stockanalysis")
     d = sa.history(lst)
     sid = db.add_source("stockanalysis", "history", d["url"], "stockanalysis.com daily history")
-    added = extract._store_bars(listing_id, "stockanalysis", d["bars"], sid)
+    res = extract.store_bars(lst, "stockanalysis", d["bars"], sid)
     extract.review_series(lst, "stockanalysis", d["bars"], {})
-    return {"provider": "stockanalysis", "range": "full page", "added": added}
+    return {"provider": "stockanalysis", "range": "full page", **res}

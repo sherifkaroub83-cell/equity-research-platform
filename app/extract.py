@@ -411,17 +411,20 @@ def stage_quotes(run, iss, lst, seqs=None, market=None, primary=True):
     return got, changed
 
 
-def _store_bars(lst_id, provider, bars, sid):
-    t = now_iso()
-    added = 0
+def store_bars(lst, provider, bars, sid):
+    """Store a provider's daily bars: new dates are inserted, stored dates are enriched (missing volume filled,
+    bars captured before their session closed replaced) and disagreements logged - see app/activity.py."""
+    from . import activity
     con = db.conn()
     with db.write_lock():
-        for b in bars:
-            cur = con.execute("INSERT OR IGNORE INTO price_bar(listing_id,d,open,high,low,close,adj_close,volume,provider,source_id,first_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                              (lst_id, b["d"], b.get("o"), b.get("h"), b.get("l"), b["c"], b.get("a"), b.get("v"), provider, sid, t))
-            added += cur.rowcount
+        res = activity.store_bars(con, lst, provider, bars, sid)
         con.commit()
-    return added
+    return res
+
+
+def _store_bars(lst_id, provider, bars, sid):
+    lst = db.row("SELECT * FROM listing WHERE id=?", (lst_id,))
+    return store_bars(lst, provider, bars, sid)["added"]
 
 
 def review_series(lst, provider, bars, meta=None, run_id=None):
@@ -437,7 +440,7 @@ def review_series(lst, provider, bars, meta=None, run_id=None):
     Decision: 'rejected' needs an independent contradiction plus at least one corroborating signal; a contradiction alone
     is 'unresolved'; flat / stale without contradiction is 'flagged'. Rejected and unresolved series stay stored but are
     left out of charts. Returns (status, reasons, evidence)."""
-    from .analytics import split_factor
+    from .activity import AS_TRADED, ADJ_AT_RETRIEVAL, basis_of, split_factor
     meta = meta or {}
     reasons, ev = [], {}
     if not bars:
@@ -473,13 +476,15 @@ def review_series(lst, provider, bars, meta=None, run_id=None):
             reasons.append(f"closes flat at {tail[-1]['c']:,.2f} since {flat_from} but volume was recorded - kept (a flat price alone is not an error)")
     # independent observations: other providers' closes on the same dates (split-adjusted) and the accepted quote
     splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
-    mine = {b["d"]: b["c"] for b in bars[-400:]}
-    other = db.rows("""SELECT pb.d, pb.close, pb.provider FROM price_bar pb LEFT JOIN price_series_review r ON r.listing_id=pb.listing_id AND r.provider=pb.provider
+    # every close on the current share basis: provider histories are already adjusted for the splits known when they
+    # were retrieved (bars from this response: now), official session figures are as traded
+    mine = {b["d"]: b["c"] / split_factor(splits, b["d"], b.get("basis") or basis_of(provider), b.get("seen") or now_iso()) for b in bars[-400:]}
+    other = db.rows("""SELECT pb.d, pb.close, pb.provider, pb.first_seen, pb.volume_basis FROM price_bar pb LEFT JOIN price_series_review r ON r.listing_id=pb.listing_id AND r.provider=pb.provider
                        WHERE pb.listing_id=? AND pb.provider<>? AND COALESCE(r.status,'ok') IN ('ok','flagged') AND pb.d IN (%s)""" % ",".join("?" * len(mine)),
                     (lst["id"], provider, *mine.keys())) if mine else []
     contradiction = None
     if other:
-        ratios = sorted(mine[o["d"]] / split_factor(splits, o["d"]) / o["close"] for o in other if o["close"])
+        ratios = sorted(mine[o["d"]] / (o["close"] / split_factor(splits, o["d"], basis_of(o["provider"], o["volume_basis"]), o["first_seen"])) for o in other if o["close"])
         agree = sum(1 for x in ratios if abs(x - 1) <= 0.02)
         ev.update({"overlap_days": len(ratios), "overlap_agree_2pct": agree, "overlap_median_ratio": round(ratios[len(ratios) // 2], 4), "compared_with": other[0]["provider"]})
         if len(ratios) >= 10 and agree / len(ratios) < 0.2 and abs(ratios[len(ratios) // 2] - 1) > 0.15:
@@ -487,7 +492,7 @@ def review_series(lst, provider, bars, meta=None, run_id=None):
                              f"(median ratio {ratios[len(ratios) // 2]:.2f} after splits)")
     q = db.row("SELECT trade_date, price, provider FROM quote WHERE listing_id=? AND accepted=1 AND provider<>? ORDER BY obs_time DESC LIMIT 1", (lst["id"], provider))
     if q and q["trade_date"] in mine and q["price"]:
-        r_ = mine[q["trade_date"]] / split_factor(splits, q["trade_date"]) / q["price"]
+        r_ = mine[q["trade_date"]] / (q["price"] / split_factor(splits, q["trade_date"], AS_TRADED))
         ev["vs_accepted_quote"] = {"date": q["trade_date"], "provider": q["provider"], "quote": q["price"], "close": mine[q["trade_date"]], "ratio": round(r_, 4)}
         if abs(r_ - 1) > 0.15 and not contradiction:
             contradiction = f"close {mine[q['trade_date']]:,.2f} on {q['trade_date']} vs the accepted {q['provider']} quote {q['price']:,.2f} ({r_ - 1:+.0%})"
@@ -546,7 +551,8 @@ def stage_history(run, iss, lst, seqs=None, market=None):
                 sym = lst.get("ticker")
                 label = f"{p.name} daily history"
             sid = src(p.id, "history", d["url"], label, d["raw"], d["hash"])
-            added = _store_bars(lst["id"], p.id, bars, sid)   # bars are always kept, whatever the review decides
+            res = store_bars(lst, p.id, bars, sid)              # bars are always kept, whatever the review decides
+            added = res["added"]
             if p.id == "yahoo":
                 con = db.conn()
                 with db.write_lock():
@@ -570,20 +576,22 @@ def stage_history(run, iss, lst, seqs=None, market=None):
         except Exception as e:
             run.end(seq, "failed", str(e)[:300])
     # cross-check providers on overlapping dates
-    r = db.rows("""SELECT a.d, a.close ca, b.close cb, a.provider pa, b.provider pb FROM price_bar a JOIN price_bar b ON a.listing_id=b.listing_id AND a.d=b.d AND a.provider<b.provider
+    r = db.rows("""SELECT a.d, a.close ca, b.close cb, a.provider pa, b.provider pb, a.first_seen sa, b.first_seen sb, a.volume_basis ba, b.volume_basis bb
+                   FROM price_bar a JOIN price_bar b ON a.listing_id=b.listing_id AND a.d=b.d AND a.provider<b.provider
                    WHERE a.listing_id=? AND a.d >= date('now','-400 day')
                    AND NOT EXISTS (SELECT 1 FROM price_series_review v WHERE v.listing_id=a.listing_id AND v.provider IN (a.provider, b.provider)
                                    AND v.status IN ('rejected','unresolved'))""", (lst["id"],))
-    from .analytics import split_factor
+    from .activity import basis_of, split_factor
     splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
     adj_n = 0
-    for x in r:  # stockanalysis history is split-adjusted, Yahoo closes are as traded
-        f = split_factor(splits, x["d"])
-        if f != 1 and x["pb"] == "yahoo" and abs(x["cb"] / f / x["ca"] - 1) <= 0.01:
-            x["cb"] = x["cb"] / f
+    for x in r:  # both on the current share basis: each provider's bar is adjusted for the splits known at its retrieval
+        fa = split_factor(splits, x["d"], basis_of(x["pa"], x["ba"]), x["sa"])
+        fb = split_factor(splits, x["d"], basis_of(x["pb"], x["bb"]), x["sb"])
+        if fa != 1 or fb != 1:
+            x["ca"], x["cb"] = x["ca"] / fa, x["cb"] / fb
             adj_n += 1
     if adj_n:
-        run.notes.append(f"{adj_n} closes differ only by a recorded share split/bonus issue (compared after split adjustment)")
+        run.notes.append(f"{adj_n} overlapping closes were put on the current share basis (splits recorded after their retrieval) before comparing")
     if r:
         bad = [x for x in r if x["cb"] and abs(x["ca"] / x["cb"] - 1) > 0.01]
         msg = f"Price cross-check: {len(r) - len(bad)} of {len(r)} overlapping daily closes agree within 1% ({r[0]['pa']} vs {r[0]['pb']})"

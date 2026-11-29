@@ -20,6 +20,71 @@ Rules:
 - An older observation never replaces a newer one, and a failed request keeps the stored price.
 - A frozen or contradictory provider series is flagged with reasons and left out of charts, not deleted.
 
+## Trading activity (volume, traded value, trades)
+
+Activity is collected by the price service alongside each quote. It never depends on financial extraction.
+
+| Source | Share volume | Traded value | Number of trades | Notes |
+|---|---|---|---|---|
+| EGX market watch (official) | `volume` | `value`, in **EGP** for every line | `trades` | Running totals at `writeTime`. On USD lines, `value / volume` equals the USD price × the EGP rate, so value is EGP. |
+| EGX SMEs market watch (saved page) | Volume | Value (EGP) | Trades | Final only if the page was saved at least 30 min after the close. |
+| Yahoo quote (`regularMarketVolume`) | yes | — | — | Not used for Egypt (Yahoo's EGX quotes are frozen); not taken from the daily-bar fallback. |
+| Yahoo / stockanalysis daily history | yes | — | — | Already split-adjusted when retrieved. |
+| stockanalysis quote page | yes | — | — | Used for listings no bulk source answered. |
+| stockanalysis exchange list (ADX, fallback) | — | — | — | Price and change only. |
+
+Rules (`app/activity.py`):
+- **Three distinct measures.** Volume is shares, traded value is money in a stated currency, trades is a count.
+  - Traded value is never estimated as price × volume.
+  - A field the source does not give is stored as NULL and explained on the page. Zero means the source reported zero.
+- **Cumulative snapshots.** Intraday figures are successive snapshots of one session total.
+  - Each snapshot is kept as its own observation in `quote`. The latest becomes the session's figure.
+  - Snapshots are never added together.
+  - A snapshot is *final* once observed at least 30 min after the scheduled close, otherwise *intraday*.
+- **Official daily record.** A final EGX observation is also stored as an `egx` daily bar, as traded, with value and
+  trades. Where several providers have a bar for the same date, the EGX bar is used first.
+- **Share basis.** Provider histories (Yahoo, stockanalysis) arrive already adjusted for every split known when they
+  were retrieved; this was confirmed against AAPL's 2020 split and DTPP's 2026 split.
+  - Only splits after both the bar's date and its retrieval are applied: prices divided, volumes multiplied.
+  - EGX session figures are as traded, so every later split applies to them.
+  - Stored values are never rewritten for a split; the stored volume and the factor are shown in the chart tooltip.
+- **Repair of stored history** (`price_bar_revision` keeps every change with old and new values):
+  - A bar retrieved before its session closed is *provisional* and is replaced by a later response.
+  - A missing volume is filled from a later response of the same provider.
+  - A final bar that a later response contradicts is kept, and the other values are logged as *conflict kept*.
+  - Opening a company page queues the repair when dates lack volume. A provider that gave none is asked again at most
+    once a day.
+- **20-session average.** The average daily share volume covers the 20 completed sessions before the session shown,
+  taken from the exchange calendar.
+  - A session without a stored volume is left out, not counted as zero. The sample size is shown.
+  - Below 10 sessions the average is shown as *insufficient history*.
+- **Relative volume.**
+  - For a completed session it is that session's volume ÷ the 20-session average.
+  - While the session is open, the page shows *Volume so far / 20-day daily average* instead. That figure is not
+    time-adjusted: no comparable intraday history is stored.
+- **Directory rankings.**
+  - *Most active by volume* and *by traded value* rank the current session only: today's once it has opened, else the
+    latest completed one. Other sessions come after a divider.
+  - Traded value is ranked within the market's currency.
+  - Sorting runs over the whole filtered set before pagination.
+- **Index pages.**
+  - An index has no traded shares of its own.
+  - The constituent table shows each member's own activity.
+  - Where a published constituent list exists, a *calculated* sum of the members' traded value is shown. It names the
+    number of members included and whether membership is incomplete.
+  - Share volumes are not added, and overlapping indices are never summed into a market total.
+
+Coverage on 29 Nov 2026, measured separately for prices and volume (test copy, after one refresh):
+- **Daily bars:** 1.34 M stored. Every one has a close, and all but 1,941 have a volume.
+  - The 1,941 are Yahoo bars for two Saudi listings, 7010 and 7020. A repair of 7010 filled 971 of them.
+  - Zeros are provider-reported: 40,680 in Yahoo's Egypt history, most of them on the frozen series.
+- **Latest quotes:**
+  - Egypt: 210 of 244 have volume, value and trades.
+  - Saudi Arabia: 327 of 384 have volume.
+  - USA: 5,306 of 5,574 have volume.
+  - UAE: none had been refreshed yet on that copy.
+- **Not published by any reachable source:** traded value and trade counts outside Egypt.
+
 ## Company lists
 
 | Market | Official source | Other sources |

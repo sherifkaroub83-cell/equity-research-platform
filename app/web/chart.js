@@ -116,5 +116,154 @@
     const d = points.map((p, i) => (i ? "L" : "M") + ((xs[i] - a) / (b - a || 1) * (w - 2) + 1).toFixed(1) + "," + (h - 2 - (p[1] - mn) / (mx - mn || 1) * (h - 4)).toFixed(1)).join("");
     return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/></svg>`;
   }
-  window.Charts = { lineChart, spark };
+  /* Price line with an aligned share-volume histogram underneath. One x scale, crosshair, tooltip and zoom serve both
+     panels: drag across either panel to zoom, double-click or "Reset zoom" to return. Bars: close at or above the
+     previous stored close / below it / no previous close. A date with a price but no volume is drawn as a hatched
+     stub (unknown), never as a zero bar; a reported zero is a flat line on the baseline. */
+  function priceVolume(host, bars, opts) {
+    opts = Object.assign({ height: 280, volHeight: 92, volume: true, fmt: (v) => v.toLocaleString(undefined, { maximumFractionDigits: 2 }), markers: [], gaps: [], label: "Price and volume", onZoom: null }, opts || {});
+    host.innerHTML = ""; host.classList.add("chart", "pvchart");
+    const all = (bars || []).filter(b => b.c != null);
+    if (!all.length) { host.innerHTML = '<div class="empty">No stored history for this range.</div>'; return { setVolume() { }, reset() { } }; }
+    const css = getComputedStyle(document.documentElement), cv = (n, f) => (css.getPropertyValue(n) || "").trim() || f;
+    const C = { ink: cv("--ink", "#15191F"), up: cv("--teal", "#1E6B67"), down: cv("--loss", "#B23A2C"), rule: cv("--rule-2", "#E2DACB"), muted: cv("--muted", "#6E6A62"), axis: cv("--rule", "#B9B1A3") };
+    const prev = new Map(); all.forEach((b, i) => { if (i) prev.set(b.d, all[i - 1].c); });
+    const nf = (v, dp) => v == null ? "" : Number(v).toLocaleString(undefined, { maximumFractionDigits: dp == null ? 2 : dp });
+    const vfmt = (v) => v >= 1e9 ? nf(v / 1e9, 2) + "B" : v >= 1e6 ? nf(v / 1e6, 2) + "M" : v >= 1e4 ? nf(v / 1e3, 1) + "k" : nf(v, 0);
+    let dom = null, kIdx = null, lastW = 0, uid = "pv" + Math.random().toString(36).slice(2, 7);
+    const ctl = {};
+
+    function draw() {
+      host.innerHTML = "";
+      const vis = dom ? all.filter(b => t(b.d) >= dom[0] && t(b.d) <= dom[1]) : all;
+      const showV = opts.volume, W = Math.max(280, host.clientWidth || 800); lastW = W;
+      const m = { l: 8, r: 64, t: 12, b: 26 }, PH = opts.height, GAP = showV ? 26 : 0, VH = showV ? opts.volHeight : 0, H = m.t + PH + GAP + VH + m.b;
+      const pTop = m.t, pBot = m.t + PH, vTop = pBot + GAP, vBot = vTop + VH;
+      let x0 = t(vis[0].d), x1 = t(vis[vis.length - 1].d); if (x0 === x1) { x0 -= 864e5; x1 += 864e5; }
+      const cs = vis.map(b => b.c); let y0 = Math.min(...cs), y1 = Math.max(...cs); const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.02 || 1; y0 -= pad; y1 += pad;
+      const pw = W - m.l - m.r, X = (v) => m.l + (v - x0) / (x1 - x0) * pw, Y = (v) => pTop + (1 - (v - y0) / (y1 - y0)) * PH;
+      const vmax = Math.max(0, ...vis.map(b => b.v || 0)) || 1, VY = (v) => vBot - v / vmax * VH;
+      const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", tabindex: 0, "aria-label": opts.label + (showV ? " with share volume" : "") + `, ${vis[0].d} to ${vis[vis.length - 1].d}. Use the arrow keys to read each session.` }, host);
+      const defs = el("defs", {}, svg);
+      const pat = el("pattern", { id: uid + "h", width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, defs);
+      el("rect", { width: 5, height: 5, fill: "transparent" }, pat); el("line", { x1: 0, y1: 0, x2: 0, y2: 5, stroke: C.muted, "stroke-width": 1.4, opacity: .75 }, pat);
+      const gpat = el("pattern", { id: uid + "g", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, defs);
+      el("rect", { width: 6, height: 6, fill: "#F1EADC" }, gpat); el("line", { x1: 0, y1: 0, x2: 0, y2: 6, stroke: "#DCCFB8", "stroke-width": 2 }, gpat);
+      // price grid and axis
+      for (const v of niceTicks(y0, y1, 5)) {
+        el("line", { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: C.rule, "stroke-width": 1 }, svg);
+        const tx = el("text", { x: W - m.r + 6, y: Y(v) + 4, fill: C.muted, "font-size": 11, "font-family": "var(--mono)" }, svg); tx.textContent = fmtAxis(v);
+      }
+      el("line", { x1: m.l, x2: W - m.r, y1: pBot, y2: pBot, stroke: C.ink, "stroke-width": 1 }, svg);
+      for (const g of opts.gaps || []) {
+        const a = X(t(g.from)), b = X(t(g.to));
+        if (b - a > 1) el("rect", { x: Math.max(m.l, a), y: pTop, width: Math.min(b, W - m.r) - Math.max(m.l, a), height: (showV ? vBot : pBot) - pTop, fill: `url(#${uid}g)`, opacity: .9 }, svg);
+      }
+      // price line, broken where more than 20 days are missing
+      const segs = []; let cur = [];
+      vis.forEach((b, j) => { if (j && (t(b.d) - t(vis[j - 1].d)) / 864e5 > 20) { segs.push(cur); cur = []; } cur.push(b); }); segs.push(cur);
+      const ag = el("linearGradient", { id: uid + "a", x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
+      el("stop", { offset: "0%", "stop-color": C.ink, "stop-opacity": .10 }, ag); el("stop", { offset: "100%", "stop-color": C.ink, "stop-opacity": 0 }, ag);
+      segs.forEach(seg => {
+        if (!seg.length) return;
+        const d = seg.map((b, j) => (j ? "L" : "M") + X(t(b.d)).toFixed(1) + "," + Y(b.c).toFixed(1)).join("");
+        if (seg.length > 1) el("path", { d: d + `L${X(t(seg[seg.length - 1].d))},${pBot}L${X(t(seg[0].d))},${pBot}Z`, fill: `url(#${uid}a)` }, svg);
+        el("path", { d, fill: "none", stroke: C.ink, "stroke-width": 1.6, "stroke-linejoin": "round" }, svg);
+        if (seg.length === 1) el("circle", { cx: X(t(seg[0].d)), cy: Y(seg[0].c), r: 3, fill: C.ink }, svg);
+      });
+      for (const mk of opts.markers || []) {
+        const x = X(t(mk.d)); if (x < m.l || x > W - m.r) continue;
+        const col = mk.kind === "split" ? C.down : "#9A5B32";
+        el("line", { x1: x, x2: x, y1: pBot - 14, y2: pBot, stroke: col, "stroke-width": 1.4 }, svg);
+        const c = el("circle", { cx: x, cy: pBot - 16, r: 4, fill: col }, svg); el("title", {}, c).textContent = mk.label;
+      }
+      // volume panel
+      if (showV) {
+        const lab = el("text", { x: m.l, y: vTop - 8, fill: C.muted, "font-size": 11 }, svg); lab.textContent = "Volume (shares)";
+        for (const v of niceTicks(0, vmax, 2)) {
+          if (v > vmax * 1.001) continue;
+          el("line", { x1: m.l, x2: W - m.r, y1: VY(v), y2: VY(v), stroke: C.rule, "stroke-width": 1 }, svg);
+          const tx = el("text", { x: W - m.r + 6, y: VY(v) + 4, fill: C.muted, "font-size": 11, "font-family": "var(--mono)" }, svg); tx.textContent = v === 0 ? "0" : vfmt(v);
+        }
+        const bw = Math.max(1, Math.min(10, pw / vis.length * 0.72));
+        for (const b of vis) {
+          const x = X(t(b.d)) - bw / 2, p = prev.get(b.d);
+          if (b.v == null) { el("rect", { x, y: vBot - 7, width: Math.max(bw, 2), height: 7, fill: `url(#${uid}h)` }, svg); continue; }
+          if (b.v === 0) { el("rect", { x, y: vBot - 1.5, width: Math.max(bw, 2), height: 1.5, fill: C.muted }, svg); continue; }
+          const col = p == null ? C.muted : b.c >= p ? C.up : C.down;
+          el("rect", { x, y: VY(b.v), width: bw, height: Math.max(1, vBot - VY(b.v)), fill: col, opacity: b.prov ? .3 : .62 }, svg);
+        }
+        el("line", { x1: m.l, x2: W - m.r, y1: vBot, y2: vBot, stroke: C.ink, "stroke-width": 1 }, svg);
+      }
+      // x axis under the lowest panel
+      const axY = showV ? vBot : pBot, spanDays = (x1 - x0) / 864e5, ticks = []; const d0 = new Date(x0);
+      const stepM = spanDays > 1500 ? 12 : spanDays > 700 ? 6 : spanDays > 300 ? 2 : spanDays > 120 ? 1 : 0;
+      if (stepM) { let d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1)); while (d.getTime() <= x1) { if (d.getUTCMonth() % stepM === 0) ticks.push(d.getTime()); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)); } }
+      else { const step = spanDays > 40 ? 7 : spanDays > 14 ? 3 : 1; for (let v = x0; v <= x1; v += step * 864e5) ticks.push(v); }
+      const minGap = 44; let lastX = -1e9;
+      for (const v of ticks) {
+        const x = X(v); if (x - lastX < minGap) continue; lastX = x;
+        const d = new Date(v), lab = stepM >= 12 || (stepM && d.getUTCMonth() === 0) ? String(d.getUTCFullYear()) : stepM ? mon[d.getUTCMonth()] : `${d.getUTCDate()} ${mon[d.getUTCMonth()]}`;
+        el("line", { x1: x, x2: x, y1: axY, y2: axY + 4, stroke: C.axis }, svg);
+        const tx = el("text", { x, y: axY + 17, fill: C.muted, "font-size": 11, "text-anchor": "middle" }, svg); tx.textContent = lab;
+      }
+      // crosshair, tooltip, zoom
+      const vline = el("line", { y1: pTop, y2: axY, stroke: C.ink, "stroke-dasharray": "3 3", opacity: 0 }, svg);
+      const dot = el("circle", { r: 4, fill: "#fff", stroke: C.ink, "stroke-width": 2, opacity: 0 }, svg);
+      const sel = el("rect", { y: pTop, height: axY - pTop, fill: C.up, opacity: 0 }, svg);
+      const overlay = el("rect", { x: m.l, y: pTop, width: pw, height: axY - pTop, fill: "transparent", style: "cursor:crosshair" }, svg);
+      const tip = document.createElement("div"); tip.className = "tip pvtip"; tip.hidden = true; host.appendChild(tip);
+      const nearest = (px) => {
+        const tv = x0 + (px - m.l) / pw * (x1 - x0);
+        let lo = 0, hi = vis.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (t(vis[mid].d) < tv) lo = mid; else hi = mid; }
+        return Math.abs(t(vis[lo].d) - tv) <= Math.abs(t(vis[hi].d) - tv) ? lo : hi;
+      };
+      const show = (j) => {
+        const b = vis[j], x = X(t(b.d)), r = svg.getBoundingClientRect();
+        vline.setAttribute("x1", x); vline.setAttribute("x2", x); vline.setAttribute("opacity", .5);
+        dot.setAttribute("cx", x); dot.setAttribute("cy", Y(b.c)); dot.setAttribute("opacity", 1);
+        const ohlc = [["O", b.o], ["H", b.h], ["L", b.l], ["C", b.c]].filter(p => p[1] != null).map(p => `${p[0]} ${nf(p[1], 4)}`).join("  ");
+        const vol = b.v == null ? `<span style="color:#E8B58C">Volume not reported</span>` : b.v === 0 ? `Volume 0 <span style="color:#A9A193">(reported zero)</span>`
+          : `Volume ${nf(b.v, 0)}${b.vf ? ` <span style="color:#A9A193">(${nf(b.v_raw, 0)} as stored ×${nf(b.vf, 4)} for later splits)</span>` : ""}`;
+        const extra = [b.t != null ? `Traded value ${b.tc || ""} ${vfmt(b.t)}` : "", b.n != null ? `${nf(b.n, 0)} trades` : ""].filter(Boolean).join(" · ");
+        const mk = (opts.markers || []).find(k => k.d === b.d);
+        tip.innerHTML = `<div style="color:#C9C1B2">${b.d}</div><div>${ohlc}${opts.currency ? " " + opts.currency : ""}</div><div>${vol}</div>${extra ? `<div>${extra}</div>` : ""}`
+          + `<div style="color:#A9A193">source ${b.provider}${b.vp ? ` · volume from ${b.vp}` : ""}${b.prov ? " · provisional (retrieved before the close)" : ""}</div>${mk ? `<div style="color:#E8B58C">${mk.label}</div>` : ""}`;
+        tip.hidden = false;
+        const px = x / W * r.width, half = Math.min(170, r.width / 2);
+        tip.style.left = Math.min(Math.max(px, half - 10), r.width - half + 10) + "px"; tip.style.top = (pTop / H * r.height + 4) + "px";
+        kIdx = j;
+      };
+      const hide = () => { tip.hidden = true; vline.setAttribute("opacity", 0); dot.setAttribute("opacity", 0); };
+      const sx = (ev) => { const r = svg.getBoundingClientRect(); return ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) * W / r.width; };
+      let drag = null;
+      overlay.addEventListener("mousedown", (ev) => { drag = sx(ev); ev.preventDefault(); });
+      overlay.addEventListener("mousemove", (ev) => {
+        const p = sx(ev); show(nearest(p));
+        if (drag != null) { const a = Math.max(m.l, Math.min(drag, p)), b = Math.min(W - m.r, Math.max(drag, p)); sel.setAttribute("x", a); sel.setAttribute("width", b - a); sel.setAttribute("opacity", .12); }
+      });
+      const endDrag = (ev) => {
+        if (drag == null) return; const p = sx(ev), a = Math.min(drag, p), b = Math.max(drag, p); drag = null; sel.setAttribute("opacity", 0);
+        if (b - a < 8) return;
+        const ia = nearest(a), ib = nearest(b); if (ib - ia < 2) return;
+        dom = [t(vis[ia].d), t(vis[ib].d)]; kIdx = null; draw(); if (opts.onZoom) opts.onZoom(true, vis[ia].d, vis[ib].d);
+      };
+      overlay.addEventListener("mouseup", endDrag);
+      overlay.addEventListener("mouseleave", (ev) => { if (drag != null) endDrag(ev); hide(); });
+      overlay.addEventListener("dblclick", () => ctl.reset());
+      overlay.addEventListener("touchmove", (ev) => show(nearest(sx(ev))), { passive: true });
+      svg.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); const j = kIdx == null ? vis.length - 1 : Math.max(0, Math.min(vis.length - 1, kIdx + (ev.key === "ArrowLeft" ? -1 : 1))); show(j); }
+        else if (ev.key === "Escape") { hide(); kIdx = null; if (dom) ctl.reset(); }
+      });
+      svg.addEventListener("blur", hide);
+    }
+    ctl.setVolume = (on) => { opts.volume = !!on; draw(); };
+    ctl.reset = () => { if (!dom) return; dom = null; kIdx = null; draw(); if (opts.onZoom) opts.onZoom(false); };
+    draw();
+    if (window.ResizeObserver) { let tm; const ro = new ResizeObserver(() => { clearTimeout(tm); tm = setTimeout(() => { if (!document.body.contains(host)) { ro.disconnect(); return; } if (Math.abs((host.clientWidth || 0) - lastW) > 4) draw(); }, 120); }); ro.observe(host); }
+    return ctl;
+  }
+
+  window.Charts = { lineChart, spark, priceVolume };
 })();

@@ -1,0 +1,206 @@
+[
+{
+"viewport": [
+1440,
+1000
+]
+},
+{
+"open": "#/c/EG-EGS60121C018"
+},
+{
+"reload": true
+},
+{
+"eval": "window.__errs=[];window.addEventListener('error',e=>window.__errs.push(String(e.message)));'ok'"
+},
+{
+"until": "document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1000
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('actsec').scrollIntoView();'ok'"
+},
+{
+"eval": "var s=document.querySelector('#pchart svg'),o=[...s.querySelectorAll('rect')].pop(),r=o.getBoundingClientRect();o.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*0.6,clientY:r.top+40,bubbles:true}));'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "company 1440"
+},
+{
+"shot": "company-activity-1440"
+},
+{
+"open": "#/m/EG?sort=volume_desc"
+},
+{
+"until": "document.querySelector('#dirbody tr[data-c] .actcell .v')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1200
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('dirsec').scrollIntoView();'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "directory 1440"
+},
+{
+"shot": "directory-activity-1440"
+},
+{
+"viewport": [
+1024,
+900
+]
+},
+{
+"open": "#/c/EG-EGS60121C018"
+},
+{
+"reload": true
+},
+{
+"eval": "window.__errs=[];window.addEventListener('error',e=>window.__errs.push(String(e.message)));'ok'"
+},
+{
+"until": "document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1000
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('actsec').scrollIntoView();'ok'"
+},
+{
+"eval": "var s=document.querySelector('#pchart svg'),o=[...s.querySelectorAll('rect')].pop(),r=o.getBoundingClientRect();o.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*0.6,clientY:r.top+40,bubbles:true}));'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "company 1024"
+},
+{
+"shot": "company-activity-1024"
+},
+{
+"open": "#/m/EG?sort=volume_desc"
+},
+{
+"until": "document.querySelector('#dirbody tr[data-c] .actcell .v')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1200
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('dirsec').scrollIntoView();'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "directory 1024"
+},
+{
+"shot": "directory-activity-1024"
+},
+{
+"viewport": [
+768,
+1000
+]
+},
+{
+"open": "#/c/EG-EGS60121C018"
+},
+{
+"reload": true
+},
+{
+"eval": "window.__errs=[];window.addEventListener('error',e=>window.__errs.push(String(e.message)));'ok'"
+},
+{
+"until": "document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1000
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('actsec').scrollIntoView();'ok'"
+},
+{
+"eval": "var s=document.querySelector('#pchart svg'),o=[...s.querySelectorAll('rect')].pop(),r=o.getBoundingClientRect();o.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*0.6,clientY:r.top+40,bubbles:true}));'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "company 768"
+},
+{
+"shot": "company-activity-768"
+},
+{
+"open": "#/m/EG?sort=volume_desc"
+},
+{
+"until": "document.querySelector('#dirbody tr[data-c] .actcell .v')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1200
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('dirsec').scrollIntoView();'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "directory 768"
+},
+{
+"shot": "directory-activity-768"
+},
+{
+"viewport": [
+390,
+844
+]
+},
+{
+"open": "#/c/EG-EGS60121C018"
+},
+{
+"reload": true
+},
+{
+"eval": "window.__errs=[];window.addEventListener('error',e=>window.__errs.push(String(e.message)));'ok'"
+},
+{
+"until": "document.querySelector('#actbody .act .v') && document.querySelector('#pchart svg')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1000
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('actsec').scrollIntoView();'ok'"
+},
+{
+"eval": "var s=document.querySelector('#pchart svg'),o=[...s.querySelectorAll('rect')].pop(),r=o.getBoundingClientRect();o.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*0.6,clientY:r.top+40,bubbles:true}));'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "company 390"
+},
+{
+"shot": "company-activity-390"
+},
+{
+"open": "#/m/EG?sort=volume_desc"
+},
+{
+"until": "document.querySelector('#dirbody tr[data-c] .actcell .v')",
+"timeout": 40000,
+"every": 300
+},
+{
+"wait": 1200
+},
+{
+"eval": "document.querySelector('footer.foot').style.display='none';var j=document.getElementById('jobpanel');if(j)j.style.display='none';document.getElementById('dirsec').scrollIntoView();'hscroll='+(document.documentElement.scrollWidth>innerWidth)+' docW='+document.documentElement.scrollWidth+' vw='+innerWidth+' errors='+JSON.stringify(window.__errs||[])",
+"label": "directory 390"
+},
+{
+"shot": "directory-activity-390"
+}
+]

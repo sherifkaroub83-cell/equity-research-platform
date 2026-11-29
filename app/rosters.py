@@ -33,7 +33,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import db, net
+from . import activity, db, net
 from .db import ROOT, now_iso
 
 INBOX = os.path.join(ROOT, "data", "inbox")
@@ -255,6 +255,8 @@ def src_egx_sme_page():
         raise FileNotFoundError("no saved EGX SMEs market-watch page in data/inbox (open https://www.egx.com.eg/en/nilex.aspx in a browser and save it as EGX-SME-<date>.html)")
     p = files[-1]
     out = []
+    # when the page was saved or captured: decides whether its session totals were final (after the close) or a running total
+    saved_at = datetime.fromtimestamp(os.path.getmtime(p), timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     if p.endswith(".json"):
         cap = _read(p, True)
         session, stamp = cap.get("session"), f"session {cap.get('session')} ({os.path.basename(p)})"
@@ -285,7 +287,8 @@ def src_egx_sme_page():
         out.append(Row(source="egx-sme-page", exchange="EG-EGX", segment="SMEs market (Nile)", key=isin or ("RIGHT:" if right else "") + " ".join(name.lower().split()),
                        ticker=r.get("ident") if r.get("ident") and not isin else None, isin=isin, name=name, name_ar=None,
                        instrument="right" if right else classify_name(name), status="active", sector=None, url=url, stamp=stamp,
-                       parent=right.group(1) if right else None, session=session, close=r.get("close"), prev_close=r.get("prev_close"), trades=r.get("trades")))
+                       parent=right.group(1) if right else None, session=session, close=r.get("close"), prev_close=r.get("prev_close"), trades=r.get("trades"),
+                       volume=r.get("volume"), value_egp=r.get("value_egp"), saved_at=saved_at))
     if not out:
         raise ValueError(f"no rows parsed from {os.path.basename(p)}")
     return out
@@ -673,10 +676,15 @@ def egx_sme(con, rows_by_src, report, seen, sec, t):
         if official_row and official_row.get("close") and official_row.get("session"):
             lst = dict(con.execute("SELECT * FROM listing WHERE id=?", (lid,)).fetchone())
             pc = official_row.get("prev_close")
+            vol, val, trd = official_row.get("volume"), official_row.get("value_egp"), official_row.get("trades")
+            act = {"volume": float(vol) if vol is not None else None, "turnover": float(val) if val is not None else None, "turnover_ccy": "EGP" if val is not None else None,
+                   "trades": int(trd) if trd is not None else None}
+            if any(v is not None for v in act.values()):
+                act["activity_status"] = activity.status_for("EG-EGX", official_row["session"], official_row.get("saved_at"))
             prices.store(con, lst, {"price": official_row["close"], "prev_close": pc, "change": (official_row["close"] - pc) if pc else None,
                                     "change_pct": ((official_row["close"] / pc - 1) * 100) if pc else None, "trade_date": official_row["session"],
                                     "obs_time": tradingcal.session_close_utc("EG-EGX", datetime.fromisoformat(official_row["session"]).date()),
-                                    "obs_inferred": 1, "quote_type": "session close", "currency": "EGP"}, "egx-market-watch", f"roster-{report.get('check_id', '')}")
+                                    "obs_inferred": 1, "quote_type": "session close", "currency": "EGP", **act}, "egx-market-watch", f"roster-{report.get('check_id', '')}")
         return lid, iid
 
     sid = db.add_source("egx-sme-page", "roster", "https://www.egx.com.eg/en/nilex.aspx", "EGX market watch - SMEs market (browser-assisted)", con=con) if sme else None

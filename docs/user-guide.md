@@ -42,8 +42,14 @@ A market page has:
   the auto-refresh toggle;
 - index cards with a one-month trend;
 - **Gold**, **US dollar** and **IPO** cards;
-- the company directory: search, exchange and coverage filters, sorting (including daily change over the whole
-  filtered set), and paging;
+- the company directory, with:
+  - search, exchange and coverage filters;
+  - sorting, including daily change, over the whole filtered set;
+  - paging;
+  - optional **Activity columns** for session volume and traded value;
+  - **Most active by volume** and **Most active by traded value**, which rank the current session only and list other
+    sessions after a divider. Traded value is ranked in the market's currency. High activity is not a buy or sell
+    signal.
 - the *Company list* panel, which shows the roster sources and *Refresh company list*.
 
 ## Company lists
@@ -153,7 +159,22 @@ documents and news.
 **Overview tab.**
 - *Key indicators* on a fixed grid. Each shows its currency, unit, period, change basis and source trace, and missing
   metrics are marked.
-- The price chart.
+- *Trading activity*, with five figures:
+  - session volume (shares);
+  - traded value, with its currency;
+  - number of trades;
+  - the 20-session average volume;
+  - relative volume.
+
+  Each figure states its session, its source, its observation time, and whether it is final or a running total.
+  - A figure the source does not publish says so; it is never shown as zero.
+  - While the market is open, relative volume is shown as *Volume so far / 20-day daily average*.
+- The price chart, with an aligned volume histogram underneath.
+  - Bars are teal when the close is at or above the previous close, and red when below.
+  - A hatched stub marks a session with a price but no reported volume.
+  - Hover, or use the arrow keys, for the date, open, high, low and close, volume, traded value, trades and source.
+  - Drag across either panel to zoom both; double-click or **Reset zoom** to return.
+  - **Volume** hides or shows the histogram.
 - Statements with a coverage summary.
 - Leadership.
 
@@ -270,6 +291,9 @@ An index page shows:
 - returns over standard periods;
 - the level-history chart, listing which source covers which range;
 - constituents, where they are known.
+- each constituent's own session volume and traded value, and a *calculated* sum of the constituents' traded value.
+  The sum names how many members it covers and whether membership is incomplete. It is not an index statistic, and
+  share volumes of different companies are not added.
 
 The *About this coverage* disclosure explains how constituents were assembled and what is missing. EGX membership is
 rebuilt from official review notices.

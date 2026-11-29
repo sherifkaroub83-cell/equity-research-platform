@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, extract, ipos, jobs, marketdata, markets, prices, providers, rosters, tradingcal, uae
+from . import activity, analytics, db, extract, ipos, jobs, marketdata, markets, prices, providers, rosters, tradingcal, uae
 from .db import ROOT
 
 WEB = os.path.join(ROOT, "app", "web")
@@ -197,6 +197,14 @@ def stale_case():
     return "CASE l.exchange_code " + " ".join(f"WHEN '{e}' THEN '{c}'" for e, c in cuts.items() if c) + " ELSE '0000' END"
 
 
+def act_session_case():
+    """SQL: per exchange, the session that current-session activity rankings use - today's session once it has opened,
+    else the latest completed one (tradingcal.last_session). Activity from any other session is not ranked with it."""
+    cuts = {e: tradingcal.last_session(e) for e in tradingcal.EXCHANGES}
+    return "CASE l.exchange_code " + " ".join(f"WHEN '{e}' THEN '{c.isoformat()}'" for e, c in cuts.items() if c) + " ELSE '9999' END"
+
+
+ACT_OLD = "(CASE WHEN ql.activity_session IS NULL OR ql.activity_session < {cut} THEN 1 ELSE 0 END)"
 DIR_SORTS = {
     # change: current quotes with a known change first, then stale quotes (older session), then no change / no price;
     # ties broken by name and id so pages never repeat or skip a row
@@ -204,6 +212,10 @@ DIR_SORTS = {
     "change_asc": "(ql.change_pct IS NULL), stale, ql.change_pct ASC, i.name, i.id",
     "name": "i.name, i.id",
     "price_desc": "(ql.price IS NULL), ql.price DESC, i.name, i.id",
+    # activity: the current session's figures first (largest first), then other sessions, then none; traded value is
+    # ranked within the market's currency, other currencies after it - values in different currencies are not compared
+    "volume_desc": "(ql.volume IS NULL), actold, ql.volume DESC, i.name, i.id",
+    "turnover_desc": "(ql.turnover IS NULL), actold, (COALESCE(ql.turnover_ccy,'') <> '{ccy}'), ql.turnover DESC, i.name, i.id",
     "default": "(facts>0) DESC, (ql.price IS NOT NULL) DESC, i.name, i.id",
 }
 # ranking expressions for the first phase of directory(): 'has figures' is an index lookup, not a count of every row;
@@ -219,7 +231,9 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
     count of every issuer to order by it (US: 5,550 issuers, ~180 ms per page)."""
     w, args = dir_where(market, q, exchange, coverage, segment)
     sort = sort if sort in DIR_SORTS else "default"
-    order = DIR_ORDER.get(sort, DIR_SORTS[sort]).replace("stale", STALE_EXPR.format(cut=stale_case()))
+    ccy = (db.scalar("SELECT currency FROM market WHERE code=?", (market,)) if market else None) or ""
+    order = (DIR_ORDER.get(sort, DIR_SORTS[sort]).replace("stale", STALE_EXPR.format(cut=stale_case()))
+             .replace("actold", ACT_OLD.format(cut=act_session_case())).replace("{ccy}", ccy.replace("'", "")))
     rank = f"""SELECT i.id, l.id lid
                FROM issuer i JOIN listing l ON l.issuer_id=i.id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
                WHERE {w} GROUP BY i.id ORDER BY {order}"""
@@ -240,13 +254,26 @@ def directory(market=None, q=None, limit=60, offset=0, exchange=None, coverage=N
                        (SELECT MAX(f.period_end) FROM fin_fact f WHERE f.issuer_id=i.id) fin_latest,
                        ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred, ql.quote_type, ql.provider, ql.retrieved_at,
                        CASE WHEN ql.trade_date IS NULL THEN 0 WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale,
+                       ql.volume, ql.turnover, ql.turnover_ccy, ql.trades, ql.activity_status, ql.activity_session, ql.activity_provider,
+                       CASE WHEN ql.activity_session IS NOT NULL AND ql.activity_session >= {act_session_case()} THEN 1 ELSE 0 END act_current,
                        (i.logo IS NOT NULL) has_logo
                        FROM listing l JOIN issuer i ON i.id=l.issuer_id LEFT JOIN quote_latest ql ON ql.listing_id=l.id
                        WHERE l.id IN ({",".join("?" * len(lids))})""", lids)}
     rows = [det[x] for x in lids if x in det]
     for r in rows:
         r["qstate"] = tradingcal.quote_state(r["exchange_code"], r["trade_date"], None if r.get("obs_inferred") else r.get("obs_time"), r.get("quote_type")) if r.get("price") is not None else None
-    return {"total": total, "rows": rows, "sort": sort}
+    return {"total": total, "rows": rows, "sort": sort, "currency": ccy or None, "activity_sessions": activity_sessions(market)}
+
+
+def activity_sessions(market):
+    """The session each exchange's current activity ranking uses, with whether that session's totals are final yet."""
+    out = {}
+    for e in (tradingcal.EXCHANGES if not market else [x for x in tradingcal.EXCHANGES if x.startswith(market + "-")]):
+        ls = tradingcal.last_session(e)
+        if ls:
+            st = tradingcal.status(e)
+            out[e] = {"session": ls.isoformat(), "state": st["state"], "final_after": activity._plus(activity.close_utc(e, ls.isoformat()), activity.FINAL_AFTER_CLOSE)}
+    return out
 
 
 # ---------------------------------------------------------------- API
@@ -369,7 +396,9 @@ def api_market_quotes(code: str, since: str = None):
         idx = [index_card(r, 90) for r in db.rows("SELECT * FROM stock_index WHERE market=? ORDER BY sort", (code,))]
         return j({"now": db.now_iso(), "quotes": [], "indices": idx})
     rows = db.rows(f"""SELECT l.id listing_id, l.issuer_id, ql.price, ql.prev_close, ql.change, ql.change_pct, ql.trade_date, ql.obs_time, ql.obs_inferred,
-                       ql.quote_type, ql.provider, ql.retrieved_at, ql.checked_at, ql.currency, l.exchange_code, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale
+                       ql.quote_type, ql.provider, ql.retrieved_at, ql.checked_at, ql.currency, l.exchange_code, CASE WHEN ql.trade_date < {stale_case()} THEN 1 ELSE 0 END stale,
+                       ql.volume, ql.turnover, ql.turnover_ccy, ql.trades, ql.activity_status, ql.activity_session, ql.activity_provider,
+                       CASE WHEN ql.activity_session IS NOT NULL AND ql.activity_session >= {act_session_case()} THEN 1 ELSE 0 END act_current
                        FROM quote_latest ql JOIN listing l ON l.id=ql.listing_id WHERE substr(l.exchange_code,1,2)=? AND (ql.retrieved_at > ? OR ql.checked_at > ?)""", (code, since or "0000", since or "0000"))
     for r in rows:
         r["qstate"] = tradingcal.quote_state(r["exchange_code"], r["trade_date"], None if r.get("obs_inferred") else r.get("obs_time"), r.get("quote_type"))
@@ -491,6 +520,9 @@ def api_index(iid: str, range: str = "1Y"):
                 c["price"] = q["price"] if q else None
                 c["change_pct"] = q["change_pct"] if q else None
                 c["trade_date"] = q["trade_date"] if q else None
+                for k in ("volume", "turnover", "turnover_ccy", "trades", "activity_session", "activity_status", "activity_provider"):
+                    c[k] = q.get(k) if q else None
+                c["exchange_code"] = q.get("exchange_code") if q else None
                 c["facts"] = db.scalar("SELECT COUNT(*) FROM fin_fact WHERE issuer_id=?", (c["issuer_id"],))
     perf = {}
     allv = db.rows("""SELECT d, close FROM (SELECT d, close, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'yahoo' THEN 0 ELSE 1 END) rn FROM index_level WHERE index_id=?) WHERE rn=1 ORDER BY d""", (iid,))
@@ -501,7 +533,29 @@ def api_index(iid: str, range: str = "1Y"):
             prior = [x for x in allv if x["d"] < ref_d] if k == "YTD" else [x for x in allv if x["d"] <= ref_d]
             if prior and (date.fromisoformat(ref_d) - date.fromisoformat(prior[-1]["d"])).days < 15:
                 perf[k] = (last["close"] / prior[-1]["close"] - 1) * 100
-    return j({**card, "levels": lv, "level_sources": provs, "quotes": quotes, "membership": mem, "membership_index": memb_id, "performance": perf, "range": range})
+    return j({**card, "levels": lv, "level_sources": provs, "quotes": quotes, "membership": mem, "membership_index": memb_id, "performance": perf, "range": range,
+              "constituent_activity": constituent_activity(r, mem, card.get("nominal_constituents"))})
+
+
+def constituent_activity(ix, mem, nominal):
+    """A calculated aggregate, not an index statistic: the sum of the traded value of the constituents that have an
+    observation for the current session, in the market's currency. Share volumes of different companies are not added.
+    None when no provider-published constituent list is stored."""
+    if not mem:
+        return None
+    ex = ix.get("exchange_code") or tradingcal.MARKET_MAIN.get(ix["market"])
+    ls = tradingcal.last_session(ex) if ex in tradingcal.EXCHANGES else None
+    if not ls:
+        return None
+    ccy = db.scalar("SELECT currency FROM market WHERE code=?", (ix["market"],))
+    cur = [c for c in mem["current"] if c.get("activity_session") == ls.isoformat()]
+    val = [c for c in cur if c.get("turnover") is not None and c.get("turnover_ccy") == ccy]
+    return {"kind": "calculated", "session": ls.isoformat(), "currency": ccy, "listed_members": len(mem["current"]), "nominal": nominal,
+            "with_value": len(val), "with_volume": sum(1 for c in cur if c.get("volume") is not None),
+            "turnover": sum(c["turnover"] for c in val) if val else None,
+            "final": bool(val) and all(c.get("activity_status") == "final" for c in val),
+            "providers": sorted({c.get("activity_provider") for c in val if c.get("activity_provider")}),
+            "membership_complete": mem.get("kind") == "snapshot" or (nominal and len(mem["current"]) >= nominal)}
 
 
 @app.post("/api/market/{code}/refresh")
@@ -652,33 +706,42 @@ def api_prices(iid: str, range: str = "1Y"):
     since = _since(range)
     # series rejected or unresolved by the review are stored but not charted
     excl = extract.excluded_providers(lst["id"])
-    bars = db.rows(f"""SELECT d, open o, high h, low l, close c, adj_close a, volume v, provider FROM (
-                      SELECT *, ROW_NUMBER() OVER (PARTITION BY d ORDER BY CASE provider WHEN 'stockanalysis' THEN 0 WHEN 'yahoo' THEN 1 ELSE 2 END) rn FROM price_bar
-                      WHERE listing_id=? AND d>=? AND provider NOT IN ({",".join("?" * len(excl)) or "''"}))
-                      WHERE rn=1 ORDER BY d""", (lst["id"], since, *excl.keys()))
+    splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
+    bars = activity.daily_series(lst["id"], since, excl.keys(), splits)
     reviews = db.rows("SELECT provider, status, reasons, evidence, first_bar, last_bar, n_bars, decided_at FROM price_series_review WHERE listing_id=?", (lst["id"],))
     for r in reviews:
         r["reasons"] = json.loads(r["reasons"] or "[]")
         r["evidence"] = json.loads(r["evidence"] or "{}")
     acts = db.rows("SELECT d, kind, value, detail, provider FROM corporate_action WHERE listing_id=? AND d>=? ORDER BY d", (lst["id"], since))
-    splits = db.rows("SELECT d, value FROM corporate_action WHERE listing_id=? AND kind='split'", (lst["id"],))
-    adjusted = 0
-    for b in bars:  # one consistent split-adjusted series: Yahoo closes are as traded, stockanalysis history is split-adjusted
-        if b["provider"] == "yahoo":
-            f = analytics.split_factor(splits, b["d"])
-            if f != 1:
-                for k in ("o", "h", "l", "c"):
-                    if b[k] is not None:
-                        b[k] = b[k] / f
-                adjusted += 1
-    provs = db.rows("""SELECT pb.provider, MIN(pb.d) first, MAX(pb.d) last, COUNT(*) n, MAX(s.url) url FROM price_bar pb LEFT JOIN source_record s ON s.id=pb.source_id
-                       WHERE pb.listing_id=? GROUP BY pb.provider""", (lst["id"],))
-    # gaps > 20 days are reported, never interpolated
+    provs = db.rows("""SELECT pb.provider, MIN(pb.d) first, MAX(pb.d) last, COUNT(*) n, SUM(pb.volume IS NOT NULL) with_volume, MAX(s.url) url
+                       FROM price_bar pb LEFT JOIN source_record s ON s.id=pb.source_id WHERE pb.listing_id=? GROUP BY pb.provider""", (lst["id"],))
+    # gaps > 20 days are reported, never interpolated; dates with a price but no volume from any provider are listed
     gaps = []
     for a, b in zip(bars, bars[1:]):
         if (date.fromisoformat(b["d"]) - date.fromisoformat(a["d"])).days > 20:
             gaps.append({"from": a["d"], "to": b["d"]})
-    return j({"bars": bars, "actions": acts, "sources": provs, "gaps": gaps, "currency": lst["currency"], "range": range, "split_adjusted": adjusted, "splits": splits, "reviews": reviews})
+    no_vol = [b["d"] for b in bars if b.get("v") is None]
+    return j({"bars": bars, "actions": acts, "sources": provs, "gaps": gaps, "currency": lst["currency"], "range": range, "splits": splits, "reviews": reviews,
+              "split_adjusted": sum(1 for b in bars if b.get("pf")), "volume_adjusted": sum(1 for b in bars if b.get("vf")),
+              "volume": {"dates": len(bars), "with_volume": len(bars) - len(no_vol), "missing": no_vol[-60:], "missing_n": len(no_vol),
+                         "zero": sum(1 for b in bars if b.get("v") == 0), "from_other_provider": sum(1 for b in bars if b.get("vp")),
+                         "basis": "current share basis: provider histories are split-adjusted when retrieved; official EGX session figures are as traded; "
+                                  "splits recorded after a bar was retrieved are applied (prices divided, volumes multiplied)"}})
+
+
+@app.get("/api/company/{iid}/activity")
+def api_activity(iid: str):
+    """Trading activity of the primary listing: latest session volume, traded value and trades with their source and
+    status, the 20-session average and relative volume. Read from stored observations only."""
+    lst = extract.primary_listing(iid)
+    if not lst:
+        raise HTTPException(404)
+    return j(activity.view(lst))
+
+
+@app.get("/api/activity/coverage")
+def api_activity_coverage(market: str = None):
+    return j(activity.coverage(market and market.upper()))
 
 
 @app.get("/api/company/{iid}/statements")

@@ -790,6 +790,33 @@ def migrate(c):
         # check_result: what that attempt found. retrieved_at stays the retrieval time of the displayed observation.
         if k not in have:
             c.execute(f"ALTER TABLE quote_latest ADD COLUMN {k} TEXT")
+    # trading activity (see app/activity.py): share volume, traded value with its currency and trade count, each from
+    # the provider's own field. NULL = the source did not give it; 0 = the source reported zero. activity_status says
+    # whether the values are the session's running total so far ('intraday') or its end-of-session total ('final').
+    act = {"volume": "REAL", "turnover": "REAL", "turnover_ccy": "TEXT", "trades": "INTEGER", "activity_status": "TEXT"}
+    for tbl, extra in (("quote", {}), ("quote_latest", {"activity_session": "TEXT", "activity_obs_time": "TEXT", "activity_provider": "TEXT", "activity_quote_id": "INTEGER"})):
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({tbl})")}
+        for k, t in {**act, **extra}.items():
+            if k not in have:
+                c.execute(f"ALTER TABLE {tbl} ADD COLUMN {k} {t}")
+    # daily bars: traded value and trades where the source gives them; volume_basis 'as traded' (official session
+    # figures) or 'split-adjusted at retrieval' (provider histories; NULL on older rows = the provider's default);
+    # bar_status 'provisional' for a bar retrieved before its session closed; volume_seen = retrieval time of the
+    # stored volume when it was filled in later than the bar itself
+    have = {r[1] for r in c.execute("PRAGMA table_info(price_bar)")}
+    for k, t in {"turnover": "REAL", "turnover_ccy": "TEXT", "trades": "INTEGER", "volume_basis": "TEXT", "bar_status": "TEXT", "volume_seen": "TEXT", "updated_at": "TEXT"}.items():
+        if k not in have:
+            c.execute(f"ALTER TABLE price_bar ADD COLUMN {k} {t}")
+    c.execute("""CREATE TABLE IF NOT EXISTS price_bar_revision (
+      id INTEGER PRIMARY KEY,
+      listing_id INTEGER NOT NULL, d TEXT NOT NULL, provider TEXT NOT NULL,
+      kind TEXT NOT NULL,               -- volume filled | provisional replaced | provisional updated | conflict kept
+      old_values TEXT, new_values TEXT, -- JSON {o,h,l,c,v,...} before / as offered by the later response
+      applied INTEGER NOT NULL,         -- 1 = the stored bar now carries new_values; 0 = kept the stored values
+      rule TEXT,                        -- the selection rule that decided
+      source_id INTEGER, at TEXT NOT NULL,
+      UNIQUE (listing_id, d, provider, kind, new_values))""")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_pbrev_listing ON price_bar_revision(listing_id, d)")
     have = {r[1] for r in c.execute("PRAGMA table_info(extraction_run)")}
     if "job_id" not in have:
         c.execute("ALTER TABLE extraction_run ADD COLUMN job_id TEXT")

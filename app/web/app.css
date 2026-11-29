@@ -218,6 +218,7 @@ table{border-collapse:collapse;width:100%}
 .period-h{display:flex;align-items:baseline;gap:10px;margin:18px 0 8px}
 .period-h b{font:600 13px var(--sans)}
 .layout2{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px}
+.layout2>*{min-width:0}               /* wide tables scroll inside their card instead of widening the page */
 .tabs{display:flex;gap:0;border-bottom:1px solid var(--rule);margin-bottom:14px}
 .tabs button{background:none;border:0;padding:8px 14px;color:var(--muted);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
 .tabs button.on{color:var(--ink);border-color:var(--copper)}
@@ -293,7 +294,7 @@ table{border-collapse:collapse;width:100%}
   .snapipo{grid-column:1/-1}
   .snapcard{min-height:0}
   .mkts{grid-template-columns:repeat(2,1fr)}
-  .layout2{grid-template-columns:1fr}
+  .layout2{grid-template-columns:minmax(0,1fr)}
   .co-head{grid-template-columns:auto 1fr}
   .pricebox{grid-column:1/-1;align-items:flex-start;text-align:left}
   .actions{justify-content:flex-start}
@@ -931,3 +932,39 @@ a.wallet:hover{text-decoration:none;border-color:#C9D2CE;box-shadow:0 12px 26px 
 /* index page: constituents beside their sources; stacked when the content column is narrow */
 .memgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
 @media (max-width:1100px){.memgrid{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------------------------------------------------------------- trading activity (company page, directory, index) */
+.acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:10px}
+.act{background:var(--card);border:1px solid var(--rule-2);border-radius:var(--r);padding:12px 14px 11px;display:flex;flex-direction:column;min-height:118px;min-width:0}
+.act .k{font:600 11px/1.3 var(--sans);letter-spacing:.04em;color:var(--ink-2)}
+.act .v{font:600 25px/1.05 var(--display);font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:var(--ink);margin:10px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.act .v .cur{font:600 11px/1 var(--sans);letter-spacing:.06em;color:var(--muted);margin-right:5px;vertical-align:5px}
+.act .v.na-v{font:600 14px/1.3 var(--sans);color:var(--muted);letter-spacing:0;white-space:normal}
+.act .s{font-size:11.5px;line-height:1.4;color:var(--muted);margin-top:auto}
+.act-rv{background:linear-gradient(180deg,var(--card),var(--teal-bg))}
+.rvbar{position:relative;height:6px;border-radius:3px;background:var(--rule-2);margin:2px 0 8px}
+.rvbar .avg{position:absolute;top:-3px;width:1px;height:12px;background:var(--ink-2)}
+.rvbar .mk{position:absolute;top:-3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--teal);border:2px solid var(--card);box-shadow:0 0 0 1px var(--teal)}
+.rvbar .mk.sofar{background:var(--card);box-shadow:0 0 0 1.5px var(--teal)}
+.actmeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:10px;color:var(--ink-2)}
+.actnotes{margin:8px 0 0;padding-left:18px;color:var(--ink-2)}
+.actnotes li{margin:2px 0}
+.actfoot{margin-top:6px}
+.pxctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.legend i.sw{width:10px;height:10px;border-radius:2px}
+.legend i.sw.up{background:var(--teal);opacity:.7}
+.legend i.sw.down{background:var(--loss);opacity:.7}
+.legend i.sw.nv{background:repeating-linear-gradient(45deg,var(--muted) 0 1.5px,transparent 1.5px 4px);border:1px solid var(--rule)}
+.pvchart svg:focus-visible{outline:2px solid var(--teal);outline-offset:3px;border-radius:2px}
+.chart .tip.pvtip{white-space:normal;width:max-content;max-width:min(340px,92vw);transform:translate(-50%,0);opacity:.96}
+.dirtbl .actcol{display:none}
+.dirtbl.showact .actcol{display:table-cell}
+.dir .actcell .v{font:600 13.5px var(--display);font-variant-numeric:tabular-nums}
+.dir .actcell .v.muted{color:var(--muted)}
+.dir .actcell .s{display:block;font-size:11px;color:var(--faint);white-space:nowrap}
+.dir .tbl th.actcol .sortbtn{justify-content:flex-end}
+.actbasis{background:var(--sunk);border:1px solid var(--rule-2);border-radius:var(--r);padding:8px 12px;margin:-2px 0 10px;color:var(--ink-2);line-height:1.5}
+.cact{margin-bottom:10px;background:var(--sunk);border-left-color:var(--teal);color:var(--ink-2)}
+.cact-v{font:600 20px/1.2 var(--display);color:var(--ink);margin:4px 0}
+@media (max-width:640px){.acts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.act{min-height:104px;padding:10px 11px}.act .v{font-size:20px}.act-rv{grid-column:1/-1}}
+.dir-tools .chips{flex-wrap:wrap;row-gap:6px}

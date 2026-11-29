@@ -107,6 +107,12 @@ the app is writing.
   - "No data" is never shown as current.
   - A missing price or change is unknown, never zero.
   - Change is always versus the previous session's close.
+- **Trading activity.** Rules are in `app/activity.py` and `docs/data-sources.md`.
+  - Share volume, traded value (with its currency) and trade count are separate fields, each taken from the source.
+    Never compute traded value as price × volume.
+  - Session totals are cumulative snapshots: keep each one, display the latest, and never add them together.
+  - Bars carry their basis (*as traded* or *split-adjusted at retrieval*). Convert for display, and never rewrite a
+    stored bar for a split.
 - **Uncertainty.**
   - Anything uncertain is stored as *awaiting review* or *disputed*.
   - Accepted figures are never deleted by a retry.

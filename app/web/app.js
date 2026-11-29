@@ -4,6 +4,8 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
   const view = $("#view");
+  // share counts and money amounts in compact form (k, m, bn); the caller names the unit or currency
+  const vfmt = (v) => v == null ? "—" : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + "bn" : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + "m" : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(1) + "k" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 });
   const TZ = { EG: "Africa/Cairo", SA: "Asia/Riyadh", AE: "Asia/Dubai", US: "America/New_York" };
   const MKT = { EG: "Egypt", SA: "Saudi Arabia", AE: "UAE", US: "USA" };
   const N = (x) => Array.isArray(x) ? x.length : x && typeof x === "object" ? (x.n || 0) : (x || 0);   // list or {n} summary
@@ -758,7 +760,8 @@
     const tok = ++viewTok, alive = () => tok === viewTok && document.body.contains(root);
     const C = mcache[code] || (mcache[code] = {});
     const saved = JSON.parse(sessionStorage.getItem("dir." + code) || "{}");
-    const st = { q: "", ex: params.ex || saved.ex || "", cov: params.cov || "", sort: params.sort || saved.sort || "default" };
+    const st = { q: "", ex: params.ex || saved.ex || "", cov: params.cov || "", sort: params.sort || saved.sort || "default", act: localStorage.getItem("dir.act") === "1" };
+    if (/^(volume|turnover)_/.test(st.sort)) st.act = true;
     let m = C.m || null, total = m ? m.directory_total : null;
     const nIdx = m ? Math.max(1, m.indices.filter(i => i.featured).length) : 4;
     view.innerHTML = `<div id="mroot"><section class="mhead" id="mhead" aria-busy="${m ? "false" : "true"}"></section>
@@ -772,12 +775,17 @@
         <div class="small muted" id="mcov" style="margin:-4px 0 10px;min-height:18px">${C.cov ? coverageLine(C.cov) : SK("62%", 12)}</div>
         <div id="rosterpanel" class="rosterpanel" aria-label="Company list coverage" aria-busy="true" style="min-height:${C.rpH || 96}px">${SK("30%", 14)}${SK("80%", 11, "margin-top:10px")}${SK("64%", 11, "margin-top:6px")}</div>
         <div class="dir-tools"><input id="dirq" type="search" placeholder="Filter by name, ticker or ISIN (English or Arabic)" aria-label="Filter the directory">
-          <div class="chips" role="group" aria-label="Movers"><button class="chip" data-sortchip="change_desc" aria-pressed="false"><span class="up" aria-hidden="true">▲</span> Top gainers</button><button class="chip" data-sortchip="change_asc" aria-pressed="false"><span class="down" aria-hidden="true">▼</span> Top losers</button></div>
+          <div class="chips" role="group" aria-label="Movers and most active"><button class="chip" data-sortchip="change_desc" aria-pressed="false"><span class="up" aria-hidden="true">▲</span> Top gainers</button><button class="chip" data-sortchip="change_asc" aria-pressed="false"><span class="down" aria-hidden="true">▼</span> Top losers</button>
+            <button class="chip" data-sortchip="volume_desc" aria-pressed="false" title="Current session, most shares traded first">Most active by volume</button><button class="chip" data-sortchip="turnover_desc" aria-pressed="false" title="Current session, largest traded value first (one currency)">Most active by traded value</button>
+            <button class="chip" id="actcols" aria-pressed="false" title="Show the volume and traded-value columns">Activity columns</button></div>
           <div id="direxw"></div></div>
         <div id="dircovw" style="margin-bottom:10px">${C.cov ? "" : skChips(6)}</div>
+        <div id="actbasis" class="actbasis small" hidden></div>
         <div id="dirfail"></div>
-        <div class="card" style="max-height:760px;overflow:auto;position:relative" id="dirbox"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th>
+        <div class="card" style="max-height:760px;overflow:auto;position:relative" id="dirbox"><table class="tbl dirtbl" id="dirtbl"><thead><tr><th>Company</th><th>Ticker</th><th class="hide-sm">Sector</th><th class="n">Last price</th>
           <th class="n sortable" id="thchg" aria-sort="none"><div class="thwrap"><button class="sortbtn" id="chgsort" title="Sort by daily change">Change <span class="ind" aria-hidden="true"></span></button><button class="info" id="chginfo" aria-expanded="false" aria-controls="chgpop" aria-label="How change is calculated">i</button></div></th>
+          <th class="n actcol sortable" id="thvol" aria-sort="none"><button class="sortbtn" data-sortcol="volume_desc" title="Sort by session volume (current session first)">Volume <span class="ind" aria-hidden="true">↕</span></button></th>
+          <th class="n actcol sortable" id="thval" aria-sort="none"><button class="sortbtn" data-sortcol="turnover_desc" title="Sort by traded value (current session, one currency)">Traded value <span class="ind" aria-hidden="true">↕</span></button></th>
           <th class="n hide-sm">Financials</th></tr></thead><tbody id="dirbody" aria-busy="true">${skRows(12)}</tbody></table>
           <div class="pop" id="chgpop" role="dialog" aria-label="How change is calculated" hidden>
             <b>Change compares the latest available price with the previous trading session's close.</b>
@@ -845,7 +853,18 @@
     };
 
     // ---- directory: server-side sort over the whole filtered set, then pagination
-    let off = 0, seenOld = false, seenNone = false, since = null, needResort = false, dirSeq = 0, lastTotal = null, hasRows = false;
+    let off = 0, seenOld = false, seenNone = false, seenCcy = false, since = null, needResort = false, dirSeq = 0, lastTotal = null, hasRows = false, mccy = null, actSess = null;
+    const paintBasis = () => {
+      const b = $("#actbasis"); if (!b) return;
+      const on = /^(volume|turnover)_/.test(st.sort);
+      b.hidden = !on && !st.act;
+      if (b.hidden) return;
+      const ss = Object.entries(actSess || {}).filter(([e]) => !st.ex || e === st.ex);
+      const uniq = [...new Map(ss.map(([e, x]) => [x.session + x.state, x])).values()];
+      b.innerHTML = `<b>${on ? (st.sort === "volume_desc" ? "Most active by volume" : "Most active by traded value") : "Activity columns"}</b> · ranked session ${uniq.map(x => `${esc(fmt.date(x.session))} (${x.state === "open" ? "open: running totals so far" : "totals final from " + new Date(x.final_after).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ[code] })})`).join(", ") || "—"}.
+        Activity from other sessions is listed after it, never ranked with it${st.sort === "turnover_desc" && mccy ? `; traded value is ranked in ${esc(mccy)} only` : ""}. Volume counts shares and traded value is money, each as published by the source. High activity is not a buy or sell recommendation.`;
+    };
+    const paintAct = () => { $("#dirtbl").classList.toggle("showact", st.act); const b = $("#actcols"); if (b) b.setAttribute("aria-pressed", String(st.act)); paintBasis(); };
     const persist = () => sessionStorage.setItem("dir." + code, JSON.stringify({ ex: st.ex, sort: st.sort }));
     const dirKey = () => JSON.stringify([st.q, st.ex, st.cov, st.seg || "", st.sort]);
     const quoteCells = (c) => {
@@ -855,17 +874,26 @@
       const tip = c.price != null ? `${c.qstate ? c.qstate.label + " (" + c.qstate.detail + ") · " : ""}${c.quote_type || ""} · ${c.provider}${c.obs_inferred ? " · session date only" : ` · observed ${fmt.when(c.obs_time, TZ[code])}`}${c.prev_close ? ` · previous close ${fmt.n(c.prev_close, decimalsFor(c.prev_close))}` : ""}` : "";
       return [px, ch, tip];
     };
-    const rowHTML = (c) => { const [px, ch, tip] = quoteCells(c);
+    const actCells = (c) => {
+      const when = c.activity_session ? `${shortDate(c.activity_session)} · ${c.act_current ? (c.activity_status === "final" ? "final" : "so far") : "older session"}` : "";
+      const noTitle = (k) => c.price == null ? "No price observation stored" : c.activity_provider || c.provider ? `${c.activity_provider || c.provider} gives no ${k} for this listing` : "No observation";
+      const vol = c.volume != null ? `<span class="v ${c.act_current ? "" : "muted"}">${vfmt(c.volume)}</span><span class="s">${esc(when)}</span>` : `<span class="na" title="${esc(noTitle("share volume"))}">—</span>`;
+      const val = c.turnover != null ? `<span class="v ${c.act_current ? "" : "muted"}">${vfmt(c.turnover)}</span><span class="s">${esc(c.turnover_ccy || "")}${when ? " · " + esc(when) : ""}</span>` : `<span class="na" title="${esc(noTitle("traded value"))}">—</span>`;
+      return [vol, val];
+    };
+    const rowHTML = (c) => { const [px, ch, tip] = quoteCells(c), [av, at] = actCells(c);
       return `<tr class="click ${c.stale ? "stale" : ""}" data-c="${c.id}" data-lid="${c.listing_id}"><td>${c.ticker ? `<button class="btn sm rowtrade" data-tr="${c.listing_id}" title="Simulated order with virtual money">Trade</button>` : ""}<a href="#/c/${c.id}"><b>${esc(c.name)}</b></a>${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}</td>
         <td class="mono">${esc(c.ticker || "—")}<div class="tiny muted">${esc(c.exchange_code.split("-")[1].replace("NASDAQDUBAI", "Nasdaq Dubai"))}${c.segment && /SME/.test(c.segment) ? " · SMEs" : ""}</div>${c.listing_status && c.listing_status !== "listed" ? `<span class="tag warn" title="${esc(c.status_note || "")}">${esc(c.listing_status)}</span>` : ""}</td><td class="small hide-sm">${esc(c.sector || "")}</td>
-        <td class="n pxcell" title="${esc(tip)}">${px}</td><td class="n chgcell">${ch}</td>
+        <td class="n pxcell" title="${esc(tip)}">${px}</td><td class="n chgcell">${ch}</td><td class="n actcol actcell">${av}</td><td class="n actcol actcell">${at}</td>
         <td class="n hide-sm">${c.facts ? `<span class="tag teal" title="latest period ${esc(c.fin_latest || "")}">${c.facts} figures · to ${esc((c.fin_latest || "").slice(0, 7))}</span>` : c.filings ? `<span class="tag warn">${c.filings} filings located</span>` : '<span class="na">Financials not yet extracted</span>'}</td></tr>`; };
-    const divider = (c) => `<tr class="olddiv"><td colspan="6">${c.change_pct == null ? "No change available: no price yet, or no meaningful previous close" : "Older sessions: not ranked with the latest session's movers"}</td></tr>`;
+    const divider = (c) => `<tr class="olddiv"><td colspan="8">${c.change_pct == null ? "No change available: no price yet, or no meaningful previous close" : "Older sessions: not ranked with the latest session's movers"}</td></tr>`;
+    const actDivider = (txt) => `<tr class="olddiv"><td colspan="8">${txt}</td></tr>`;
     const paintSort = () => {
       const th = $("#thchg"), s = st.sort; if (!th) return;
       th.setAttribute("aria-sort", s === "change_desc" ? "descending" : s === "change_asc" ? "ascending" : "none");
       $(".ind", th).textContent = s === "change_desc" ? "▼" : s === "change_asc" ? "▲" : "↕";
       $$("[data-sortchip]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sortchip === s)));
+      [["#thvol", "volume_desc"], ["#thval", "turnover_desc"]].forEach(([id, k]) => { const h = $(id); if (h) { h.setAttribute("aria-sort", s === k ? "descending" : "none"); $(".ind", h).textContent = s === k ? "▼" : "↕"; } });
       $$("#direx button").forEach(x => x.classList.toggle("on", x.dataset.ex === st.ex));
       $$("#dircov button").forEach(x => x.classList.toggle("on", x.dataset.cov === st.cov));
       $$("#exsec [data-exf]").forEach(x => x.classList.toggle("on", x.dataset.exf === st.ex));
@@ -874,11 +902,11 @@
     const paintCount = () => {
       if (lastTotal == null || !$("#dircount")) return;
       const all = total ?? (filtered() ? null : lastTotal);
-      $("#dircount").textContent = `${filtered() ? (all != null ? `Showing ${lastTotal.toLocaleString()} of ${all.toLocaleString()} companies` : `Showing ${lastTotal.toLocaleString()} companies`) : `${lastTotal.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : ""}`;
+      $("#dircount").textContent = `${filtered() ? (all != null ? `Showing ${lastTotal.toLocaleString()} of ${all.toLocaleString()} companies` : `Showing ${lastTotal.toLocaleString()} companies`) : `${lastTotal.toLocaleString()} companies`}${st.q ? ` matching “${st.q}”` : ""}${st.seg ? ` · ${st.seg}` : ""}${st.sort === "change_desc" ? " · biggest gains first" : st.sort === "change_asc" ? " · biggest losses first" : st.sort === "volume_desc" ? " · most shares traded first" : st.sort === "turnover_desc" ? " · largest traded value first" : ""}`;
     };
     const bindRows = () => { $$("#dirbody tr[data-c]").forEach(tr => tr.onclick = (e) => { if (e.target.tagName !== "A" && !e.target.closest("button")) location.hash = "#/c/" + tr.dataset.c; });
       $$("#dirbody [data-tr]").forEach(b => b.onclick = (e) => { e.stopPropagation(); openTicket(+b.dataset.tr); }); };
-    const emptyRow = (html) => `<tr class="emptyrow"><td colspan="6"><div class="empty" style="padding:28px 12px">${html}</div></td></tr>`;
+    const emptyRow = (html) => `<tr class="emptyrow"><td colspan="8"><div class="empty" style="padding:28px 12px">${html}</div></td></tr>`;
     const load = async (reset, keep) => {
       const seq = ++dirSeq, key = dirKey();
       if (reset) {
@@ -901,12 +929,18 @@
         return;
       }
       if (seq !== dirSeq || !alive()) return;                     // a newer selection has been requested since
-      if (reset) { off = 0; seenOld = false; seenNone = false; }
+      if (reset) { off = 0; seenOld = false; seenNone = false; seenCcy = false; }
+      mccy = r.currency || mccy; actSess = r.activity_sessions || actSess; paintBasis();
       let html = "";
+      const vkey = st.sort === "volume_desc" ? "volume" : st.sort === "turnover_desc" ? "turnover" : null;
       for (const c of r.rows) {
         if (st.sort.startsWith("change")) {
           if (!seenOld && c.stale && c.change_pct != null) { html += divider(c); seenOld = true; }
           if (!seenNone && c.change_pct == null) { html += divider(c); seenNone = true; }
+        } else if (vkey) {
+          if (!seenCcy && vkey === "turnover" && c.turnover != null && c.act_current && mccy && c.turnover_ccy !== mccy) { html += actDivider(`Traded value in other currencies: listed separately, not compared with ${esc(mccy)} values`); seenCcy = true; }
+          if (!seenOld && c[vkey] != null && !c.act_current) { html += actDivider("Activity from an older session: not ranked with the current session"); seenOld = true; }
+          if (!seenNone && c[vkey] == null) { html += actDivider(vkey === "turnover" ? "No traded value stored: the source does not publish it for these listings, or no observation yet" : "No session volume stored: no observation yet, or the source gives no volume"); seenNone = true; }
         }
         html += rowHTML(c);
       }
@@ -933,7 +967,9 @@
     const setSort = (s) => { st.sort = s; persist(); load(true); };
     const setEx = (x) => { st.ex = x; persist(); bar.render(); load(true); };
     $("#chgsort").onclick = () => setSort(st.sort === "change_desc" ? "change_asc" : st.sort === "change_asc" ? "default" : "change_desc");
-    $$("[data-sortchip]").forEach(b => b.onclick = () => setSort(st.sort === b.dataset.sortchip ? "default" : b.dataset.sortchip));
+    $$("[data-sortchip]").forEach(b => b.onclick = () => { const k = b.dataset.sortchip; if (/^(volume|turnover)_/.test(k) && st.sort !== k) { st.act = true; localStorage.setItem("dir.act", "1"); paintAct(); } setSort(st.sort === k ? "default" : k); });
+    $$("[data-sortcol]").forEach(b => b.onclick = () => setSort(st.sort === b.dataset.sortcol ? "default" : b.dataset.sortcol));
+    $("#actcols").onclick = () => { st.act = !st.act; localStorage.setItem("dir.act", st.act ? "1" : "0"); if (!st.act && /^(volume|turnover)_/.test(st.sort)) { setSort("default"); } paintAct(); };
     const pop = $("#chgpop"), ib = $("#chginfo");
     const showPop = (on) => { pop.hidden = !on; ib.setAttribute("aria-expanded", String(on)); if (on) { const r = ib.getBoundingClientRect(), br = $("#dirbox").getBoundingClientRect(); pop.style.top = (r.bottom - br.top + $("#dirbox").scrollTop + 6) + "px"; pop.style.right = "8px"; } };
     ib.onclick = (e) => { e.stopPropagation(); showPop(pop.hidden); };
@@ -954,16 +990,19 @@
       for (const q of d.quotes) {
         const tr = $(`#dirbody tr[data-lid="${q.listing_id}"]`);
         if (!tr) continue;
-        const tds = tr.children, [px, ch, tip] = quoteCells({ ...q, ticker: true });
+        const tds = tr.children, [px, ch, tip] = quoteCells({ ...q, ticker: true }), [av, at] = actCells(q);
+        const actChanged = tds[5].innerHTML !== av || tds[6].innerHTML !== at;
+        if (actChanged) { tds[5].innerHTML = av; tds[6].innerHTML = at; }
         if (tds[3].innerHTML !== px || tds[4].innerHTML !== ch) { tds[3].innerHTML = px; tds[4].innerHTML = ch; tds[3].title = tip; tr.classList.toggle("stale", !!q.stale); tr.classList.remove("flash"); void tr.offsetWidth; tr.classList.add("flash"); changed++; }
+        else if (actChanged && /^(volume|turnover)_/.test(st.sort)) changed++;
       }
-      if (changed && st.sort.startsWith("change")) needResort = true;
+      if (changed && (st.sort.startsWith("change") || /^(volume|turnover)_/.test(st.sort))) needResort = true;
     };
     page.every(() => { if (alive() && needResort && !interacting()) { needResort = false; load(true, off); $("#reord").textContent = "Order updated with new prices"; setTimeout(() => { const e = $("#reord"); if (e) e.textContent = ""; }, 4000); } }, 2000);
     page.every(loadClock, 30000);
 
     // ---- start everything at once; each section replaces its own skeleton
-    paintHead(); paintSort();
+    paintHead(); paintSort(); paintAct();
     load(true); loadMeta(); loadClock(); loadCov();
     const bar = priceBar($("#pricebar"), code, () => st.ex, () => { sync(); loadCov(); });
     rosterPanel($("#rosterpanel"), code, (seg) => { st.seg = seg; load(true); }, () => load(true)).then(() => { const rp = $("#rosterpanel"); if (rp && alive()) { rp.setAttribute("aria-busy", "false"); rp.style.minHeight = ""; C.rpH = rp.offsetHeight; } });
@@ -1014,16 +1053,32 @@
             ${nominal ? `<p>Membership coverage: ${n} / ${nominal} (${Math.round(n / nominal * 100)}%).</p>` : ""}</div></details></section>` :
         `<div class="note small" style="margin-bottom:10px"><b>Secondary source.</b> ${n} constituents from a dated table (${esc(mem.documents[0].label)}), matched to listings by SEC CIK. Weights are not published there.</div>`}
         <input id="memq" type="search" placeholder="Search constituents" style="width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--card);font:inherit;margin-bottom:8px">
-        <div class="card" style="max-height:640px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th>${mem.kind === "events" ? "Member since (notice)" : "As of"}</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm">Financials</th></tr></thead>
+        ${constituentActivityHTML(ix)}
+        <div class="card" style="max-height:640px;overflow:auto"><table class="tbl"><thead><tr><th>Company</th><th>Ticker</th><th>${mem.kind === "events" ? "Member since (notice)" : "As of"}</th><th class="n">Last price</th><th class="n">Change</th><th class="n hide-sm" title="The constituent's own session volume (shares), as published by its source">Volume</th><th class="n hide-sm" title="The constituent's own traded value, as published by its source">Traded value</th><th class="n hide-sm">Financials</th></tr></thead>
         <tbody id="membody">${mem.current.map(c => `<tr class="${c.issuer_id ? "click" : ""}" data-c="${c.issuer_id || ""}" data-s="${esc((c.name + " " + (c.ticker || "") + " " + c.name_in_source).toLowerCase())}">
           <td>${c.issuer_id ? `<a href="#/c/${c.issuer_id}"><b>${esc(c.name)}</b></a>` : `<b>${esc(c.name_in_source)}</b> <span class="tag warn" title="${esc(c.match)}">not matched to a listing</span>`}${c.name_ar ? `<div class="ar small muted">${esc(c.name_ar)}</div>` : ""}${c.name_in_source !== c.name && c.issuer_id ? `<div class="tiny muted" title="${esc(c.match)}">in notice: ${esc(c.name_in_source)}</div>` : ""}</td>
           <td class="mono">${esc(c.ticker || "—")}</td><td class="small">${fmt.date(c.last_date)}${c.history.length > 1 ? `<div class="tiny muted">${c.history.map(h => `${h.action} ${h.date}`).join(" · ")}</div>` : ""}${c.history[0].note ? `<div class="tiny muted">${esc(c.history[0].note)}</div>` : ""}</td>
           <td class="n">${c.price != null ? fmt.n(c.price) : '<span class="na">not retrieved</span>'}${c.trade_date ? `<div class="tiny muted">${fmt.date(c.trade_date)}</div>` : ""}</td><td class="n">${c.change_pct != null ? `<span class="${fmt.cls(c.change_pct)}">${fmt.arrow(c.change_pct)} ${fmt.pct(c.change_pct)}</span>` : ""}</td>
+          <td class="n hide-sm">${c.volume != null ? `${vfmt(c.volume)}<div class="tiny muted">${shortDate(c.activity_session)}</div>` : '<span class="na">—</span>'}</td>
+          <td class="n hide-sm">${c.turnover != null ? `${vfmt(c.turnover)}<div class="tiny muted">${esc(c.turnover_ccy || "")}</div>` : '<span class="na" title="not published by this constituent\'s source">—</span>'}</td>
           <td class="n hide-sm">${c.facts ? `<span class="tag teal">${c.facts}</span>` : '<span class="na">—</span>'}</td></tr>`).join("")}</tbody></table></div>
         ${mem.former.length ? `<details style="margin-top:12px"><summary class="small"><b>${mem.former.length} former constituents</b> removed in these notices</summary><table class="tbl small" style="margin-top:6px"><tbody>${mem.former.map(c => `<tr><td>${c.issuer_id ? `<a href="#/c/${c.issuer_id}">${esc(c.name)}</a>` : esc(c.name_in_source)}</td><td class="small muted">${c.history.map(h => `${h.action} ${h.date}`).join(" · ")}</td></tr>`).join("")}</tbody></table></details>` : ""}
       </div>
       <div><div class="card"><div class="card-h"><h3>Membership sources</h3></div><div class="card-b small">${mem.documents.map(d => `<div style="padding:8px 0;border-bottom:1px solid var(--rule-2)"><b>Effective ${fmt.date(d.effective)}</b>${d.announced ? ` · announced ${fmt.date(d.announced)}` : ""}<div><a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.label)}</a></div></div>`).join("")}
         <div class="muted" style="margin-top:8px">Index levels and membership come from different sources and dates: levels from ${esc((ix.level_sources || []).map(s => s.provider).join(", ") || "—")}, membership from the documents above.</div></div></div></div></div>`;
+  }
+  // An index has no traded shares of its own. This is a sum calculated here from each constituent's own observation,
+  // shown only with a published constituent list and with the share of members it covers.
+  function constituentActivityHTML(ix) {
+    const a = ix.constituent_activity;
+    if (!a || !a.with_value) return "";
+    const known = a.listed_members, nom = a.nominal;
+    return `<div class="note small cact" role="note"><b>Constituent traded value (calculated) · ${esc(fmt.date(a.session))}</b>
+      <div class="cact-v num">${esc(a.currency || "")} ${vfmt(a.turnover)}</div>
+      <div>Sum of the traded value of the <b>${a.with_value}</b> listed constituent${a.with_value > 1 ? "s" : ""} with an observation for this session${a.final ? " (final session totals)" : " (some totals are still running)"}, from ${esc(a.providers.join(", ") || "their sources")}.
+      ${a.membership_complete ? "" : `Membership is incomplete: ${known}${nom ? ` of ${nom}` : ""} constituents are known, so this understates the index's full activity.`}
+      ${known > a.with_value ? `${known - a.with_value} known constituent${known - a.with_value > 1 ? "s have" : " has"} no observation for this session and ${known - a.with_value > 1 ? "are" : "is"} left out. ` : ""}
+      It is not a figure published by ${esc(ix.index_provider || "the index provider")}; share volumes of different companies are not added, and indices that overlap are not summed into a market total.</div></div>`;
   }
   function wireMembership() {
     $("#memq").oninput = (e) => { const v = e.target.value.toLowerCase(); $$("#membody tr").forEach(tr => tr.hidden = v && !tr.dataset.s.includes(v)); };
@@ -1120,8 +1175,12 @@
       <nav class="tabs" role="tablist" aria-label="Company sections"><button role="tab" id="tb-over" aria-controls="tab-over" aria-selected="true">Overview</button><button role="tab" id="tb-data" aria-controls="tab-data" aria-selected="false" tabindex="-1">Data &amp; sources<span class="cnt" id="datacnt" hidden></span></button></nav>
       <div id="tab-over" role="tabpanel" aria-labelledby="tb-over">
       <div class="section" id="kpis"></div>
+      <div class="section" id="actsec" aria-labelledby="acth"><div class="sh"><h2 id="acth">Trading activity</h2><span class="small muted" id="actnote">shares traded, traded value and trades in the latest session · from the price service</span></div>
+        <div id="actbody" aria-busy="true"><div class="acts">${[0, 1, 2, 3, 4].map(() => `<div class="act">${SK("60%", 10)}${SK("70%", 22, "margin-top:12px")}${SK("80%", 10, "margin-top:10px")}</div>`).join("")}</div></div></div>
       <div class="section"><div class="sh"><h2>Price history</h2><span class="small muted" id="pxnote"></span></div>
-        <div class="chart-bar"><div class="legend" id="pxlegend"></div><div class="seg" id="prng">${["1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"].map(r => `<button class="${r === (params.range || "1Y") ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}</div></div>
+        <div class="chart-bar"><div class="legend" id="pxlegend"></div><div class="pxctl"><button class="btn sm ghost" id="pxzoom" hidden title="Show the whole range again (or double-click the chart)">Reset zoom<span class="tiny muted" id="pxzoomlab"></span></button>
+          <button class="chip" id="pxvol" aria-pressed="${localStorage.getItem("pv.volume") === "0" ? "false" : "true"}" title="Show or hide the share-volume panel">Volume</button>
+          <div class="seg" id="prng">${["1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"].map(r => `<button class="${r === (params.range || "1Y") ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}</div></div></div>
         <div class="card card-b"><div id="pchart"></div><div class="small muted" id="pxsrc" style="margin-top:8px"></div></div></div>
       <div class="section"><div class="sh"><h2>Financial statements</h2><span class="small muted" id="stnote"></span></div><div class="covsum" id="covsum"><span class="muted">Checking coverage…</span></div><div id="stmts"><div class="skel" style="width:40%"></div></div></div>
       <div class="section" id="leadership"><div class="sh"><h2>Leadership</h2><span class="small muted">chair, chief executive, board and executives · sourced; dates as published</span></div><div id="people"></div></div>
@@ -1180,7 +1239,10 @@
     $$("#kpis [data-fact]").forEach(c => { const go = () => traceFact(c.dataset.fact); c.onclick = go; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }; });
 
     priceChart(id, params.range || "1Y");
+    activityView(id, iss, l);
     $$("#prng button").forEach(b => b.onclick = () => { $$("#prng button").forEach(x => x.classList.toggle("on", x === b)); priceChart(id, b.dataset.r); });
+    $("#pxvol").onclick = () => { const on = $("#pxvol").getAttribute("aria-pressed") !== "true"; $("#pxvol").setAttribute("aria-pressed", String(on)); localStorage.setItem("pv.volume", on ? "1" : "0"); if (pvChart) pvChart.setVolume(on); paintPxLegend(); };
+    $("#pxzoom").onclick = () => { if (pvChart) pvChart.reset(); };
     statusView(id);
     researchView(id);
     statementsView(id);
@@ -1198,26 +1260,76 @@
     if (params.sec) setTimeout(() => { const el = document.getElementById(params.sec); if (el) el.scrollIntoView(); }, 1500);
   }
 
+  // ------------------------------------------------------------------ trading activity
+  const SRC = { egx: "EGX market watch (official)", "egx-market-watch": "EGX SMEs market watch (official)", yahoo: "Yahoo Finance", stockanalysis: "stockanalysis.com" };
+  async function activityView(id, iss, l) {
+    const host = $("#actbody"); if (!host) return;
+    let a;
+    try { a = await api(`/company/${id}/activity`); }
+    catch (e) { host.innerHTML = failNote("Trading activity could not be loaded", e.message, "act"); host.setAttribute("aria-busy", "false"); const rb = host.querySelector("[data-retry]"); if (rb) rb.onclick = () => activityView(id, iss, l); return; }
+    if (!$("#actbody")) return;
+    const s = a.session, tz = TZ[iss.market], cur = a.currency || "";
+    if (!s) { host.innerHTML = `<div class="empty">${a.notes.map(esc).join(" ")}</div>`; host.setAttribute("aria-busy", "false"); return; }
+    const miss = (k) => `<div class="v na-v">not available</div><div class="s">${esc(a.missing[k] || "")}</div>`;
+    const sess = `${shortDate(s.session)}${s.stale ? " · older session" : s.status === "final" ? " · final" : " · so far"}`;
+    const adv = a.adv;
+    const advTile = adv && adv.avg != null ? `<div class="v num">${vfmt(adv.avg)}</div><div class="s">shares · ${adv.n} of ${adv.of} sessions, ${shortDate(adv.first)} – ${shortDate(adv.last)}${adv.zero_sessions ? ` · ${adv.zero_sessions} with zero volume` : ""}</div>`
+      : `<div class="v na-v">insufficient history</div><div class="s">${adv ? `${adv.n} of the ${adv.of} sessions before ${shortDate(s.session)} have a stored volume` : ""}</div>`;
+    let ratioTile;
+    if (a.ratio != null) {
+      const pos = Math.min(100, a.ratio / 3 * 100);
+      ratioTile = `<div class="k">${a.ratio_kind === "so_far" ? "Volume so far / 20-day daily average" : "Relative volume"}</div><div class="v num">${a.ratio.toFixed(2)}×</div>
+        <div class="rvbar" aria-hidden="true"><span class="avg" style="left:${100 / 3}%"></span><span class="mk ${a.ratio_kind === "so_far" ? "sofar" : ""}" style="left:${pos}%"></span></div>
+        <div class="s">${a.ratio_kind === "so_far" ? "running total against full-day averages; not time-adjusted" : "completed session ÷ average of the 20 sessions before it"}</div>`;
+    } else ratioTile = `<div class="k">Relative volume</div><div class="v na-v">${s.volume == null ? "no session volume" : "insufficient history"}</div><div class="s">${adv && s.volume != null ? `needs at least 10 of the 20 preceding sessions; ${adv.n} stored` : ""}</div>`;
+    const src = s.source_url ? `<a href="${esc(s.source_url)}" target="_blank" rel="noopener">${esc(SRC[s.provider] || s.provider)}</a>` : esc(SRC[s.provider] || s.provider);
+    host.innerHTML = `<div class="acts">
+        <div class="act"><div class="k">Session volume</div>${s.volume != null ? `<div class="v num" title="${Number(s.volume).toLocaleString("en-US")} shares">${vfmt(s.volume)}</div><div class="s">shares · ${esc(sess)}${s.volume === 0 ? " · reported zero" : ""}</div>` : miss("volume")}</div>
+        <div class="act"><div class="k">Traded value</div>${s.turnover != null ? `<div class="v num" title="${esc(s.turnover_ccy || "")} ${Number(s.turnover).toLocaleString("en-US")}"><span class="cur">${esc(s.turnover_ccy || "")}</span>${vfmt(s.turnover)}</div><div class="s">as published · ${esc(sess)}${s.turnover_ccy && cur && s.turnover_ccy !== cur ? ` · reported in ${esc(s.turnover_ccy)}; the line trades in ${esc(cur)}` : ""}</div>` : miss("turnover")}</div>
+        <div class="act"><div class="k">Trades</div>${s.trades != null ? `<div class="v num">${Number(s.trades).toLocaleString("en-US")}</div><div class="s">executed trades · ${esc(sess)}</div>` : miss("trades")}</div>
+        <div class="act"><div class="k">20-session average volume</div>${advTile}</div>
+        <div class="act act-rv">${ratioTile}</div></div>
+      <div class="actmeta small"><span class="tag ${s.stale ? "warn" : s.status === "final" ? "teal" : "ok"}">${esc(s.status_label || "")}</span> <span>Session ${esc(fmt.date(s.session))}</span><span>source ${src}</span>${s.obs_time ? `<span>observed ${esc(fmt.when(s.obs_time, tz))}</span>` : "<span>from the stored daily history</span>"}${s.basis ? `<span>${esc(s.basis)}</span>` : ""}</div>
+      ${a.notes.length ? `<ul class="actnotes small">${a.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+      <div class="tiny muted actfoot">Volume counts shares; traded value is money and comes only from the source, never price × volume. Session totals are cumulative snapshots and are never added together. Activity describes trading interest; it is not a buy or sell signal.</div>`;
+    host.setAttribute("aria-busy", "false");
+  }
+
+  let pvChart = null, pvData = null;
+  const paintPxLegend = () => {
+    const p = pvData; if (!p || !$("#pxlegend")) return;
+    const on = $("#pxvol") && $("#pxvol").getAttribute("aria-pressed") === "true", vol = p.volume || {};
+    $("#pxlegend").innerHTML = `<span><i style="background:var(--ink)"></i>Close</span>${on ? `<span><i class="sw up"></i>Volume, close ≥ previous close</span><span><i class="sw down"></i>close below it</span>${vol.missing_n ? `<span><i class="sw nv"></i>No volume reported (not zero)</span>` : ""}` : ""}${p.actions.length ? `<span><i style="background:#9A5B32;height:8px;width:8px;border-radius:50%"></i>Dividend ex-date</span>` : ""}${p.actions.some(a => a.kind === "split") ? `<span><i style="background:var(--loss);height:8px;width:8px;border-radius:50%"></i>Split</span>` : ""}${p.gaps.length ? `<span><i style="background:#DCCFB8;height:8px"></i>No data (not interpolated)</span>` : ""}`;
+  };
   async function priceChart(id, range, again) {
     const p = await api(`/company/${id}/prices?range=${range}`);
+    if (!$("#pchart")) return;
     api(`/company/${id}/history`).then(h => {
       if (!h || again) return;
-      const gap = !h.bars || (h.missing_sessions || 0) > 1;
-      if (!gap) return;
-      api(`/company/${id}/history?queue=1`).then(() => {
-        const n = $("#pxnote"); if (n) n.insertAdjacentHTML("beforeend", ` · <span class="pb-run"><span class="spin dark"></span>${h.bars ? `fetching ${h.missing_sessions} missing session${h.missing_sessions > 1 ? "s" : ""}` : "fetching daily history"}</span>`);
+      const gap = !h.bars || (h.missing_sessions || 0) > 1, volGap = h.volume_missing || h.provisional;
+      if (!gap && !volGap) return;
+      api(`/company/${id}/history?queue=1`).then((q) => {
+        if (!q || !q.queued) return;                                       // missing volume is asked for again at most once a day
+        const n = $("#pxnote"); if (n) n.insertAdjacentHTML("beforeend", ` · <span class="pb-run"><span class="spin dark"></span>${!h.bars ? "fetching daily history" : gap ? `fetching ${h.missing_sessions} missing session${h.missing_sessions > 1 ? "s" : ""}` : "re-checking sessions without volume"}</span>`);
         setTimeout(() => { if ($("#pchart")) priceChart(id, range, true); }, 9000);
       });
     }).catch(() => { });
-    const pts = p.bars.map(b => [b.d, b.c]);
-    Charts.lineChart($("#pchart"), [{ name: "", points: pts, color: "#15191F", width: 1.6 }], {
-      height: 300, fmt: v => fmt.n(v) + " " + p.currency, gaps: p.gaps,
+    pvData = p;
+    const on = $("#pxvol").getAttribute("aria-pressed") === "true";
+    $("#pxzoom").hidden = true;
+    pvChart = Charts.priceVolume($("#pchart"), p.bars, {
+      height: 280, volHeight: 92, volume: on, currency: p.currency, gaps: p.gaps, label: `${range} closes in ${p.currency}`,
       markers: p.actions.map(a => ({ d: a.d, kind: a.kind, label: a.kind === "split" ? `Split ${a.detail}` : `Dividend ${fmt.n(a.value, 3)} ${p.currency} (ex-date)` })),
+      onZoom: (z, a, b) => { $("#pxzoom").hidden = !z; $("#pxzoomlab").textContent = z ? ` ${shortDate(a)} – ${shortDate(b)}` : ""; },
     });
-    const ret = pts.length > 1 ? (pts[pts.length - 1][1] / pts[0][1] - 1) * 100 : null;
-    $("#pxnote").innerHTML = pts.length ? `${range}: <span class="${fmt.cls(ret)}">${fmt.arrow(ret)} ${fmt.pct(ret, 1)}</span> · closes in ${esc(p.currency)}${p.splits.length ? ", adjusted for splits/bonus shares" : ""}` : "";
-    $("#pxlegend").innerHTML = `<span><i style="background:#15191F"></i>Close</span>${p.actions.length ? `<span><i style="background:#9A5B32;height:8px;width:8px;border-radius:50%"></i>Dividend ex-date</span>` : ""}${p.actions.some(a => a.kind === "split") ? `<span><i style="background:#B23A2C;height:8px;width:8px;border-radius:50%"></i>Split</span>` : ""}${p.gaps.length ? `<span><i style="background:#DCCFB8;height:8px"></i>No data (not interpolated)</span>` : ""}`;
-    $("#pxsrc").innerHTML = `${p.splits.length ? `Split-adjusted: closes before each share split / bonus issue (${p.splits.map(x => `${fmt.date(x.d)} ×${x.value}`).join(", ")}) are divided by the split factor so the series is continuous${p.split_adjusted ? ` (${p.split_adjusted} as-traded bars adjusted in this range)` : ""}. ` : ""}Not adjusted for cash dividends (ex-dates marked). Sources: ${p.sources.map(s => `<b>${esc(s.provider)}</b> ${s.n.toLocaleString()} bars ${fmt.date(s.first)} → ${fmt.date(s.last)}${s.url ? ` (<a href="${esc(s.url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join(" · ") || "none"}. Where providers overlap, the exchange-current provider's close is used.`
+    const pts = p.bars.filter(b => b.c != null);
+    const ret = pts.length > 1 ? (pts[pts.length - 1].c / pts[0].c - 1) * 100 : null;
+    $("#pxnote").innerHTML = pts.length ? `${range}: <span class="${fmt.cls(ret)}">${fmt.arrow(ret)} ${fmt.pct(ret, 1)}</span> · closes in ${esc(p.currency)}${p.splits.length ? ", on the current share basis" : ""} · drag across the chart to zoom` : "";
+    paintPxLegend();
+    const v = p.volume || {};
+    $("#pxsrc").innerHTML = `${p.splits.length ? `Share basis: provider histories arrive already adjusted for the splits known when they were retrieved; official EGX session figures are as traded. Splits recorded after a bar was retrieved (${p.splits.map(x => `${fmt.date(x.d)} ×${x.value}`).join(", ")}) are applied here: prices divided, volumes multiplied${p.split_adjusted ? ` (${p.split_adjusted} bars in this range)` : ""}. ` : ""}Not adjusted for cash dividends (ex-dates marked). `
+      + `Volume: ${(v.with_volume || 0).toLocaleString()} of ${(v.dates || 0).toLocaleString()} sessions in this range have a reported share volume${v.missing_n ? `; ${v.missing_n.toLocaleString()} without one are hatched, not drawn as zero` : ""}${v.zero ? `; ${v.zero} reported zero` : ""}${v.from_other_provider ? `; ${v.from_other_provider} take their volume from a second provider (named in the tooltip)` : ""}. `
+      + `Sources: ${p.sources.map(s => `<b>${esc(s.provider)}</b> ${s.n.toLocaleString()} bars ${fmt.date(s.first)} → ${fmt.date(s.last)}${s.with_volume != null && s.with_volume < s.n ? ` (${s.with_volume.toLocaleString()} with volume)` : ""}${s.url ? ` (<a href="${esc(s.url)}" target="_blank" rel="noopener">source</a>)` : ""}`).join(" · ") || "none"}. Where providers overlap, the official EGX session record is used first, then the exchange-current provider.`
       + ((p.reviews || []).filter(r => r.status !== "ok").map(r => `<div class="note ${r.status === "rejected" ? "bad" : "warn"} small" style="margin-top:6px"><b>${esc(r.provider)} series ${esc(r.status)}</b>${r.status === "rejected" || r.status === "unresolved" ? " - kept, not charted" : " - charted"} (${r.n_bars.toLocaleString()} bars ${fmt.date(r.first_bar)} → ${fmt.date(r.last_bar)}, reviewed ${fmt.ago(r.decided_at)}): ${r.reasons.map(esc).join("; ")}</div>`).join(""));
   }
 

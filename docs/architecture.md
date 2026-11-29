@@ -7,6 +7,7 @@
  app/server.py  (FastAPI, 127.0.0.1)  ── JSON API under /api/…
     │
     ├── prices.py ── tradingcal.py           price service: bulk quotes, index levels, history backfill
+    ├── activity.py                          volume, traded value, trades: bar merging and repair, share basis, 20-session average
     ├── extract.py ─┬ identity.py            one company run (Extract Financials)
     │               ├ discovery.py / registered.py   find filings (IR pages, registered sources)
     │               ├ statements.py / stmt_rules.py  read statements (text layer, Windows OCR), validate
