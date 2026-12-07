@@ -1602,6 +1602,58 @@
       <div class="section"><div class="card"><table class="tbl"><thead><tr><th>Provider</th><th>Trust</th><th>Supplies</th><th>Markets</th><th>Terms / notes</th></tr></thead><tbody>${ps.map(p => `<tr><td><b>${esc(p.name)}</b>${p.homepage ? `<div class="tiny"><a href="${esc(p.homepage)}" target="_blank" rel="noopener">${esc(p.homepage)}</a></div>` : ""}</td><td><span class="tag ${["exchange", "regulator", "issuer", "index-provider"].includes(p.trust) ? "teal" : p.trust === "reference" ? "warn" : ""}">${esc(p.trustLabel)}</span></td><td class="small">${p.capabilities.join(", ")}</td><td class="small">${p.markets.join(" ")}</td><td class="small muted">${esc(p.terms)}</td></tr>`).join("")}</tbody></table></div></div>`;
   }
 
+  // ------------------------------------------------------------------ about the desk and its creator (#/about)
+  // Static, approved text and contact links only: no form, no backend. Distinct from the footer's
+  // "About this installation" drawer, which shows the running copy's folder, build and database.
+  const ABOUT_CONTACTS = [
+    { kind: "mail", href: "mailto:SherifKaroub83@gmail.com", label: "Email", value: "SherifKaroub83@gmail.com", aria: "Email Sherif Karoub at SherifKaroub83@gmail.com" },
+    { kind: "wa", href: "https://wa.me/966565318694", label: "WhatsApp · Saudi Arabia", value: "+966 56 531 8694", flag: "sa", aria: "WhatsApp Sherif Karoub, Saudi Arabia number +966 56 531 8694 (opens in a new tab)" },
+    { kind: "wa", href: "https://wa.me/201095253921", label: "WhatsApp · Egypt", value: "+20 109 525 3921", flag: "eg", aria: "WhatsApp Sherif Karoub, Egypt number +20 109 525 3921 (opens in a new tab)" },
+    { kind: "in", href: "https://www.linkedin.com/in/sherif-karoub/", label: "LinkedIn", value: "linkedin.com/in/sherif-karoub", aria: "Sherif Karoub on LinkedIn (opens in a new tab)" },
+  ];
+  const ABOUT_ICONS = {
+    mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m4 7.5 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+    wa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 0 0-7.6 13.2L3.3 20.7l4.4-1.1A8.8 8.8 0 1 0 12 3.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.2 7.9c.3-.1.6 0 .7.3l.8 1.8c.1.3 0 .5-.2.7l-.6.6a7 7 0 0 0 2.9 2.9l.6-.6c.2-.2.5-.3.7-.2l1.8.8c.3.1.4.4.3.7-.3 1-1.2 1.6-2.2 1.5A7.6 7.6 0 0 1 7.6 10c-.1-1 .5-1.9 1.6-2.1z" fill="currentColor"/></svg>',
+    in: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.6 10.2v6.3M7.6 7.4v.1M11.2 16.5v-6.3m0 2.9c0-1.7 1-2.9 2.5-2.9s2.3 1 2.3 2.8v3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  };
+  function viewAboutPage() {
+    const contact = (c) => `<li><a class="ab-contact" href="${c.href}"${c.kind === "mail" ? "" : ' target="_blank" rel="noopener noreferrer"'} aria-label="${esc(c.aria)}">
+        <span class="ab-cic ab-${c.kind}">${ABOUT_ICONS[c.kind]}</span>
+        <span class="ab-ctext"><span class="ab-clabel">${c.flag ? `<img src="/static/flags/${c.flag}.svg" alt="" width="18" height="12">` : ""}${esc(c.label)}</span><span class="ab-cvalue">${esc(c.value)}</span></span>
+        <svg class="ab-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a></li>`;
+    const flags = [["eg", "Egypt"], ["sa", "Saudi Arabia"], ["ae", "UAE"], ["us", "United States"]];
+    view.innerHTML = `<article class="ab" aria-labelledby="abh" data-title="About">
+      <header class="ab-hero">
+        <div class="kicker ab-kick">About</div>
+        <h1 id="abh">Equity Research Desk</h1>
+        <p class="ab-lede">Equity Research Desk brings market information, company financials, comparisons and investment simulations together for Egypt, Saudi Arabia, the UAE and the United States. It aims to make financial information easier to explore, understand and trace back to its sources.</p>
+        <ul class="ab-mkts" aria-label="Markets covered">${flags.map(([f, n]) => `<li><img src="/static/flags/${f}.svg" alt="" width="21" height="14">${n}</li>`).join("")}</ul>
+      </header>
+      <div class="ab-grid">
+        <div class="ab-main">
+          <section class="ab-sec" aria-labelledby="abvibe">
+            <h2 id="abvibe">Built with vibe coding</h2>
+            <p>This system was built through vibe coding: using AI-assisted development to turn financial experience and product ideas into a working application. Its development combines human direction, financial judgment and iterative testing with AI assistance.</p>
+          </section>
+          <section class="ab-sec ab-creator" aria-labelledby="abme">
+            <h2 id="abme">About the creator</h2>
+            <div class="ab-person"><span class="ab-mono" aria-hidden="true">SK</span><div><div class="ab-name">Sherif Karoub</div><div class="ab-role">Finance professional · Riyadh</div></div></div>
+            <p>Sherif Karoub is an Egyptian finance professional based in Riyadh, with experience in financial management, budgeting and business analysis. He is pursuing an MBA focused on AI applications in business and enjoys turning financial ideas into practical tools, which is how this desk came about.</p>
+          </section>
+        </div>
+        <aside class="ab-side" aria-labelledby="abcontact">
+          <section class="ab-card">
+            <h2 id="abcontact">Get in touch</h2>
+            <p class="ab-cname">Sherif Karoub</p>
+            <ul class="ab-contacts">${ABOUT_CONTACTS.map(contact).join("")}</ul>
+          </section>
+        </aside>
+      </div>
+      <p class="ab-note" role="note">Market data may be delayed or incomplete. Simulations use virtual money, and nothing here is investment advice. The software was written with AI assistance and financial figures are extracted automatically, so check important numbers against the original documents. Technical details of this copy are under <a href="#" id="abinstall">About this installation</a>.</p>
+    </article>`;
+    $("#abinstall").onclick = (e) => { e.preventDefault(); aboutView(); };
+  }
+
   // ------------------------------------------------------------------ router
   // ------------------------------------------------------------------ navigation shell: glass sidebar
   // Expanded (icons + labels) or collapsed (icon rail with tooltips), remembered in localStorage; on narrow screens an
@@ -2181,9 +2233,11 @@
       else if (parts[0] === "sims") await (parts[1] === "new" ? viewSimSetup(null, params) : parts[2] === "setup" ? viewSimSetup(decodeURIComponent(parts[1]), params) : viewSims());
       else if (parts[0] === "sim") await (!parts[1] ? viewSim(null) : parts[1] === "p" ? viewSimPosition(null, +parts[2]) : parts[2] === "p" ? viewSimPosition(decodeURIComponent(parts[1]), +parts[3]) : viewSim(decodeURIComponent(parts[1]), parts[2], params));
       else if (parts[0] === "sources") await viewSources();
+      else if (parts[0] === "about") viewAboutPage();
       else view.innerHTML = '<div class="empty">Not found.</div>';
       if (soft) window.scrollTo(0, y);
-      document.title = (view.querySelector("h1") ? view.querySelector("h1").textContent + " · " : "") + "Equity Research Desk";
+      const ttl = view.querySelector("[data-title]") ? view.querySelector("[data-title]").dataset.title : view.querySelector("h1") ? view.querySelector("h1").textContent : "";
+      document.title = (ttl ? ttl + " · " : "") + "Equity Research Desk";
     } catch (e) { console.error(e); view.innerHTML = `<div class="note bad">Could not load this page: ${esc(e.message)}</div>`; }
   }
   window.addEventListener("hashchange", () => router());

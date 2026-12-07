@@ -1,0 +1,90 @@
+{"at":"2026-12-07T20:55:28.025Z","file":"steps.json","eval":"localStorage.setItem('nav.collapsed','0');'ok'","value":"ok"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","until":"document.querySelector('a[data-nav=about]')","ok":true,"seconds":0.004}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","click":"a[data-nav=about]","ok":true}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.003}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"sidebar navigation","value":"hash=#/about | h1=Equity Research Desk | title=Equity Research Desk · Equity Research Desk | about aria-current=page | others current=about"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"contact links","value":"[[\"mailto:SherifKaroub83@gmail.com\",\"SherifKaroub83@gmail.com\",\"\",\"Email Sherif Karoub at SherifKaroub83@gmail.com\"],[\"https://wa.me/966565318694\",\"+966 56 531 8694\",\"_blank\",\"WhatsApp Sherif Karoub, Saudi Arabia number +966 56 531 8694 (opens in a new tab)\"],[\"https://wa.me/201095253921\",\"+20 109 525 3921\",\"_blank\",\"WhatsApp Sherif Karoub, Egypt number +20 109 525 3921 (opens in a new tab)\"],[\"https://www.linkedin.com/in/sherif-karoub/\",\"linkedin.com/in/sherif-karoub\",\"_blank\",\"Sherif Karoub on LinkedIn (opens in a new tab)\"]]"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"layout 1440","value":"hscroll=false"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"contrast ratios (WCAG AA needs 4.5 for body text)","value":"lede on hero 11.11 | kicker on hero 8.15 | market chip text on hero 13.05 | body text 8.30 | role line 4.94 | contact label 4.94 | contact value 13.71 | note 4.94"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"focus About link","value":"focused About"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"tab 1","value":"sb-user Settings for the local user"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"focus ring on contact","value":"first contact focused, focus outline: solid rgb(13, 107, 102)"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"tab to next contact","value":"WhatsApp Sherif Karoub, Saudi Arabia number +966 56 531 8694 (opens in a new tab)"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"tab to next contact","value":"WhatsApp Sherif Karoub, Egypt number +20 109 525 3921 (opens in a new tab)"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"tab to next contact","value":"Sherif Karoub on LinkedIn (opens in a new tab)"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"tab to installation link","value":"abinstall"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","click":"#abinstall","ok":true}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"About this installation still works","value":"drawer opened: true"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","click":"#sbtoggle","ok":true}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"collapsed rail: hover tooltip","value":"collapsed=true | tooltip shown=true text=About | label width=0 | accessible text=About"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"collapsed rail: keyboard focus tooltip","value":"focus tooltip shown=true text=About"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","click":"#sbtoggle","ok":true}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","until":"document.querySelector('#dirbody tr[data-c]')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"market navigation","value":"market h1=Egypt | current=m-EG"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","until":"document.querySelector('#actbody .act')","ok":true,"seconds":0.003}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"company navigation","value":"company h1=Commercial International Bank-Egypt (CIB)"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","click":"a[data-nav=sims]","ok":true}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"simulation navigation","value":"sims hash=#/sims | h1=My Simulations | current=sims"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"direct route after reload","value":"direct route: h1=Equity Research Desk current=about"}
+{"at":"2026-12-07T20:55:28.027Z","file":"steps.json","eval":"errors","value":"errors: []"}
+{"at":"2026-12-07T20:56:07.459Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.004}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"tab title","value":"title=About · Equity Research Desk"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"1024","value":"hscroll=false grid cols=384.312px 284.688px"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"768","value":"hscroll=false docW=768 grid cols=712px"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"390","value":"hscroll=false docW=390 contact row heights=59,59,59,59 h1 size=30px"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","click":"#sbopen","ok":true}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"390 drawer","value":"drawer open=true about label visible=true"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","click":"a[data-nav=compare]","ok":true}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"390 drawer navigation","value":"after drawer click: hash=#/compare drawer closed=true"}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","click":"#sbopen","ok":true}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","click":"a[data-nav=about]","ok":true}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:56:07.461Z","file":"steps-responsive.json","eval":"390 drawer to About","value":"drawer -> about: hash=#/about drawer closed=true"}
+{"at":"2026-12-07T20:56:36.896Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.038}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"tab title","value":"title=About · Equity Research Desk"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"1024","value":"hscroll=false grid cols=697px"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"768","value":"hscroll=false docW=768 grid cols=712px"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"390","value":"hscroll=false docW=390 contact row heights=59,59,59,59 h1 size=30px"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","click":"#sbopen","ok":true}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"390 drawer","value":"drawer open=true about label visible=true"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","click":"a[data-nav=compare]","ok":true}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"390 drawer navigation","value":"after drawer click: hash=#/compare drawer closed=true"}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","click":"#sbopen","ok":true}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","click":"a[data-nav=about]","ok":true}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:56:36.898Z","file":"steps-responsive.json","eval":"390 drawer to About","value":"drawer -> about: hash=#/about drawer closed=true"}
+{"at":"2026-12-07T20:57:07.887Z","file":"steps.json","eval":"localStorage.setItem('nav.collapsed','0');'ok'","value":"ok"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"window.__errs=[];window.addEventListener('error',e=>window._","value":"ok"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","until":"document.querySelector('a[data-nav=about]')","ok":true,"seconds":0.003}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","click":"a[data-nav=about]","ok":true}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.015}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"sidebar navigation","value":"hash=#/about | h1=Equity Research Desk | title=About · Equity Research Desk | about aria-current=page | others current=about"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"contact links","value":"[[\"mailto:SherifKaroub83@gmail.com\",\"SherifKaroub83@gmail.com\",\"\",\"Email Sherif Karoub at SherifKaroub83@gmail.com\"],[\"https://wa.me/966565318694\",\"+966 56 531 8694\",\"_blank\",\"WhatsApp Sherif Karoub, Saudi Arabia number +966 56 531 8694 (opens in a new tab)\"],[\"https://wa.me/201095253921\",\"+20 109 525 3921\",\"_blank\",\"WhatsApp Sherif Karoub, Egypt number +20 109 525 3921 (opens in a new tab)\"],[\"https://www.linkedin.com/in/sherif-karoub/\",\"linkedin.com/in/sherif-karoub\",\"_blank\",\"Sherif Karoub on LinkedIn (opens in a new tab)\"]]"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"layout 1440","value":"hscroll=false"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"contrast ratios (WCAG AA needs 4.5 for body text)","value":"lede on hero 11.11 | kicker on hero 8.15 | market chip text on hero 13.05 | body text 8.30 | role line 4.94 | contact label 4.94 | contact value 13.71 | note 4.94"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"focus About link","value":"focused About"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"tab 1","value":"sb-user Settings for the local user"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"focus ring on contact","value":"first contact focused, focus outline: solid rgb(13, 107, 102)"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"tab to next contact","value":"WhatsApp Sherif Karoub, Saudi Arabia number +966 56 531 8694 (opens in a new tab)"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"tab to next contact","value":"WhatsApp Sherif Karoub, Egypt number +20 109 525 3921 (opens in a new tab)"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"tab to next contact","value":"Sherif Karoub on LinkedIn (opens in a new tab)"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"tab to installation link","value":"abinstall"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","click":"#abinstall","ok":true}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"About this installation still works","value":"drawer opened: true"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","click":"#sbtoggle","ok":true}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"collapsed rail: hover tooltip","value":"collapsed=true | tooltip shown=true text=About | label width=0 | accessible text=About"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"collapsed rail: keyboard focus tooltip","value":"focus tooltip shown=true text=About"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","click":"#sbtoggle","ok":true}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","until":"document.querySelector('#dirbody tr[data-c]')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"market navigation","value":"market h1=Egypt | current=m-EG"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","until":"document.querySelector('#actbody .act')","ok":true,"seconds":0.003}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"company navigation","value":"company h1=Commercial International Bank-Egypt (CIB)"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","click":"a[data-nav=sims]","ok":true}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"simulation navigation","value":"sims hash=#/sims | h1=My Simulations | current=sims"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","until":"document.querySelector('#abh')","ok":true,"seconds":0.002}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"direct route after reload","value":"direct route: h1=Equity Research Desk current=about"}
+{"at":"2026-12-07T20:57:07.889Z","file":"steps.json","eval":"errors","value":"errors: []"}

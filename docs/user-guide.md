@@ -19,7 +19,8 @@ How to use each part of the Equity Research Desk. For installation and start-up 
 
 **Sidebar.**
 - *Markets*: Egypt, Saudi Arabia, UAE, USA.
-- *Workspace*: My Simulations, Comparison, Activity (extraction runs), Sources & coverage.
+- *Workspace*: My Simulations, Comparison, Activity (extraction runs), Sources & coverage, About (the desk and its
+  creator, with contact links).
 - At the bottom: the local user and Settings.
 
 The sidebar collapses to an icon rail with the arrow button or **Ctrl+[**, and the choice is remembered. In the rail,
